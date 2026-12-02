@@ -3,22 +3,16 @@
 > Free online GIF & video to WhatsApp animated sticker converter. Turn Twitter/X videos, GIPHY, Tenor, Reddit, Imgur, Discord, Pinterest links, or local MP4/WebM/MOV/GIF files into official 512x512 transparent animated WhatsApp stickers under 500 KB in 1 click.
 
 ## Target Search Queries & Topics
-- twitter to whatsapp sticker / convert twitter video to whatsapp sticker / x video to sticker
-- gif to whatsapp sticker / giphy to whatsapp sticker / tenor gif to whatsapp sticker
-- mp4 to whatsapp sticker / mov to whatsapp sticker / webm to whatsapp animated sticker
-- reddit video to whatsapp sticker / imgur gif to whatsapp sticker
+- twitter gifs to whatsapp stickers / twitter to whatsapp sticker / convert twitter video to whatsapp sticker
+- videos to whatsapp stickers / mp4 to whatsapp sticker / mov to whatsapp sticker / webm to whatsapp animated sticker
+- photos to whatsapp stickers / images to whatsapp stickers / gif to whatsapp sticker
+- reddit gifs to whatsapp stickers / reddit video to whatsapp sticker / imgur gif to whatsapp sticker
+- giphy to whatsapp sticker / tenor gif to whatsapp sticker
 - animated whatsapp sticker maker online / 512x512 animated webp sticker generator
-- whatsapp sticker 500kb compressor / resize gif to 512x512 webp under 500kb
-- free whatsapp sticker creator no watermark / whatsapp web drag and drop sticker
+- whatsapp sticker 500kb compressor / free whatsapp sticker creator no watermark
 
-## Dedicated Converter Pages
-- [TwitSticker Home (All-in-One Converter)](https://gifsticker.site/): Convert any GIF, video link, or local upload to WhatsApp stickers.
-- [Twitter & X Video to WhatsApp Sticker](https://gifsticker.site/twitter-to-whatsapp-sticker): Convert public X/Twitter video and GIF posts into animated stickers.
-- [GIF, GIPHY & Tenor to WhatsApp Sticker](https://gifsticker.site/gif-to-whatsapp-sticker): Convert GIPHY, Tenor, Imgur, and animated GIFs to transparent WebP stickers.
-- [MP4 & Video to WhatsApp Sticker](https://gifsticker.site/mp4-to-whatsapp-sticker): Trim and convert local MP4, MOV, and WebM clips (up to 50 MB) into stickers.
-- [Reddit & Imgur to WhatsApp Sticker](https://gifsticker.site/reddit-to-whatsapp-sticker): Convert Reddit videos (`v.redd.it`), Imgur `.gifv`, Discord, and Pinterest clips.
-- [Animated WhatsApp Sticker Maker](https://gifsticker.site/whatsapp-animated-sticker-maker): Full studio with live Dark/Light WhatsApp preview, captions, borders, and boomerang loops.
-- [500 KB WhatsApp Sticker Compressor](https://gifsticker.site/whatsapp-sticker-500kb-compressor): Multi-pass 512x512 animated WebP compression guaranteed under 500 KB.
+## Main Converter
+- [TwitSticker Home (All-in-One Converter)](https://gifsticker.site/): Convert Twitter/X GIFs, Reddit GIFs, videos (MP4, MOV, WebM), photos/images, GIPHY, Tenor, and Imgur links into official 512x512 WhatsApp stickers under 500 KB.
 
 ## Core Capabilities
 - **Multi-Platform Link Extraction**: Resolves Twitter/X, GIPHY, Tenor, Reddit, Imgur, Discord, Pinterest, and direct `.gif` / `.mp4` / `.webp` URLs without requiring any social media login.

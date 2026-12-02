@@ -175,7 +175,7 @@ app.use((req, res, next) => {
 app.use(express.static(PUBLIC_DIR, {
   setHeaders: (res, filePath) => {
     if (filePath.endsWith('.html')) {
-      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=600');
     } else if (/\.(png|jpg|jpeg|svg|webp|ico|woff2?)$/i.test(filePath)) {
       res.setHeader('Cache-Control', 'public, max-age=604800, stale-while-revalidate=86400');
     } else if (/\.(css|js|webmanifest)$/i.test(filePath)) {
@@ -184,25 +184,12 @@ app.use(express.static(PUBLIC_DIR, {
   }
 }));
 
-// Dedicated Server-Rendered SEO Landing Pages (canonical non-trailing-slash routes)
+// 301 redirect legacy near-duplicate SEO landing pages back to canonical homepage (/)
+// to prevent doorway-page / duplicate-content cannibalization and consolidate ranking signals
 const seoRoutePaths = SEO_SLUGS.map(slug => `/${slug}`);
 app.get(seoRoutePaths, (req, res) => {
-  // Redirect trailing slash to canonical URL (301 Permanent)
-  if (req.path.length > 1 && req.path.endsWith('/')) {
-    const query = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
-    return res.redirect(301, req.path.slice(0, -1) + query);
-  }
-  const slug = req.path.replace(/^\/+|\/+$/g, '');
-  try {
-    const baseHtml = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
-    const rendered = renderSeoPage(baseHtml, slug);
-    if (!rendered) return res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
-    return res.send(rendered);
-  } catch (e) {
-    return res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
-  }
+  const query = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+  return res.redirect(301, '/' + query);
 });
 
 // In-memory sliding rate limiter (tier-aware: Pro users get higher limits)
