@@ -172,10 +172,20 @@ app.use((req, res, next) => {
   next();
 });
 
+// Explicit XML sitemap & robots.txt routes with edge-friendly cache headers for Googlebot
+app.get('/sitemap.xml', (req, res) => {
+  const sitemapPath = path.join(PUBLIC_DIR, 'sitemap.xml');
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400');
+  return res.sendFile(sitemapPath);
+});
+
 app.use(express.static(PUBLIC_DIR, {
   setHeaders: (res, filePath) => {
     if (filePath.endsWith('.html')) {
-      res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=600');
+      res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
+    } else if (/\.(xml|txt)$/i.test(filePath)) {
+      res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400');
     } else if (/\.(png|jpg|jpeg|svg|webp|ico|woff2?)$/i.test(filePath)) {
       res.setHeader('Cache-Control', 'public, max-age=604800, stale-while-revalidate=86400');
     } else if (/\.(css|js|webmanifest)$/i.test(filePath)) {
