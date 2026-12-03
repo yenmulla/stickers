@@ -172,6 +172,12 @@ app.use((req, res, next) => {
   next();
 });
 
+// Lightweight health/keep-warm endpoint (keeps Render free tier awake for Googlebot)
+app.get('/healthz', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(200).send('ok');
+});
+
 // Explicit XML sitemap & robots.txt routes with edge-friendly cache headers for Googlebot
 app.get('/sitemap.xml', (req, res) => {
   const sitemapPath = path.join(PUBLIC_DIR, 'sitemap.xml');

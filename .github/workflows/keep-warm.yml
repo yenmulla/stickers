@@ -1,0 +1,17 @@
+name: Keep Render Warm
+
+on:
+  schedule:
+    # Ping every 10 minutes so Render free tier does not spin down after 15m idle
+    # and cause Googlebot sitemap.xml cold-start timeouts
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping healthz and sitemap
+        run: |
+          curl -fsS --max-time 60 https://gifsticker.site/healthz || curl -fsS --max-time 60 https://gifsticker.site/api/samples > /dev/null
+          curl -fsS --max-time 30 -o /dev/null -w "sitemap HTTP %{http_code} in %{time_total}s\n" https://gifsticker.site/sitemap.xml
