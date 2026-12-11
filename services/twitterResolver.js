@@ -31,14 +31,17 @@ function buildYtDlpBaseArgs(url, { youtubeClientOverride } = {}) {
     '--no-warnings',
     '--no-check-certificates',
     '--no-playlist',
-    '--socket-timeout', '15'
+    '--no-cache-dir',
+    '--ignore-config',
+    '--force-ipv4',
+    '--socket-timeout', '12'
   ];
   if (isYouTubeUrl(url)) {
     args.push('--js-runtimes', 'node');
     if (youtubeClientOverride) {
-      args.push('--extractor-args', `youtube:player_client=${youtubeClientOverride};skip=translated_subs`);
+      args.push('--extractor-args', `youtube:player_client=${youtubeClientOverride};skip=translated_subs,hls`);
     } else {
-      args.push('--extractor-args', 'youtube:skip=translated_subs');
+      args.push('--extractor-args', 'youtube:skip=translated_subs,hls');
     }
   }
   const cookiesPath = getYtDlpCookiesPath();
@@ -759,31 +762,13 @@ async function resolveMedia(inputUrl) {
     });
   }
 
-  // 4. Twitter / X Post URLs
+  // 4. Twitter / X Post URLs — Fast JSON APIs FIRST (FxTwitter -> VxTwitter -> yt-dlp fallback)
   if (isTwitterHost(host)) {
     const statusMatch = url.match(/status\/(\d+)/);
     const statusId = statusMatch ? statusMatch[1] : null;
 
-    // Strategy A: yt-dlp
-    try {
-      const info = await extractWithYtDlp(url);
-      const { videoUrl, mediaType } = pickBestYtDlpFormat(info);
-      return cacheAndReturn({
-        success: true,
-        source: 'twitter',
-        mediaType,
-        videoUrl,
-        title: info.title || info.description || 'Twitter GIF',
-        author: info.uploader || (info.channel ? `@${info.channel}` : 'Twitter User'),
-        duration: info.duration || 3.0,
-        thumbnail: info.thumbnail || null
-      });
-    } catch (ytErr) {
-      console.warn('yt-dlp Twitter extraction failed, attempting fallback...', ytErr.message);
-    }
-
-    // Strategy B: FxTwitter fallback
     if (statusId) {
+      // Strategy A (Fastest, ~300ms): FxTwitter JSON API
       try {
         const fxInfo = await extractWithFxTwitter(url);
         return cacheAndReturn({
@@ -797,10 +782,10 @@ async function resolveMedia(inputUrl) {
           thumbnail: fxInfo.thumbnail
         });
       } catch (fxErr) {
-        console.warn('FxTwitter fallback failed:', fxErr.message);
+        console.warn('FxTwitter fast-path failed:', fxErr.message);
       }
 
-      // Strategy C: VxTwitter fallback
+      // Strategy B (Fast fallback): VxTwitter JSON API
       try {
         const vxInfo = await extractWithVxTwitter(statusId);
         return cacheAndReturn({
@@ -818,62 +803,84 @@ async function resolveMedia(inputUrl) {
       }
     }
 
+    // Strategy C: yt-dlp fallback
+    try {
+      const info = await extractWithYtDlp(url, { timeoutMs: 25000 });
+      const { videoUrl, mediaType } = pickBestYtDlpFormat(info);
+      return cacheAndReturn({
+        success: true,
+        source: 'twitter',
+        mediaType,
+        videoUrl,
+        title: info.title || info.description || 'Twitter GIF',
+        author: info.uploader || (info.channel ? `@${info.channel}` : 'Twitter User'),
+        duration: info.duration || 3.0,
+        thumbnail: info.thumbnail || null
+      });
+    } catch (ytErr) {
+      console.warn('yt-dlp Twitter fallback failed:', ytErr.message);
+    }
+
     throw new Error('Could not find any video or GIF in this tweet. Please ensure the post has media attached and is publicly accessible.');
   }
 
-  // 5. Universal HTTP Probe (Follows redirects, detects extensionless image/gif/video streams, or scrapes HTML OpenGraph)
+  // 5. Skip slow HTML scraping for known yt-dlp video platforms (goes straight to yt-dlp!)
+  const isDirectYtDlpPlatform = /(?:tiktok\.com|instagram\.com|reddit\.com|redd\.it|youtube\.com|youtu\.be|facebook\.com|fb\.watch|vimeo\.com|twitch\.tv|streamable\.com)/i.test(host);
+
   let htmlExtracted = null;
   let finalProbedUrl = url;
 
-  try {
-    const probe = await probeUrlAndFetchHtml(url);
-    finalProbedUrl = probe.finalUrl || url;
-    const ct = probe.contentType || '';
+  if (!isDirectYtDlpPlatform) {
+    try {
+      const probe = await probeUrlAndFetchHtml(url);
+      finalProbedUrl = probe.finalUrl || url;
+      const ct = probe.contentType || '';
 
-    // Did a short link (e.g. t.co, bit.ly, gph.is, pin.it) redirect to Twitter or GIPHY?
-    const finalHost = new URL(finalProbedUrl).hostname.replace(/^(www\.|mobile\.)/, '').toLowerCase();
-    if (finalProbedUrl !== url && (isTwitterHost(finalHost) || finalHost.includes('giphy.com'))) {
-      return await resolveMedia(finalProbedUrl);
-    }
-
-    // Direct extensionless GIF / WebP / image stream detected via HTTP Content-Type!
-    if (ct.startsWith('image/')) {
-      return cacheAndReturn({
-        success: true,
-        source: 'direct',
-        mediaType: 'gif',
-        videoUrl: finalProbedUrl,
-        title: 'Direct GIF / Image',
-        author: finalHost || 'Direct Link',
-        duration: null,
-        thumbnail: finalProbedUrl
-      });
-    }
-
-    // Direct extensionless video stream detected via HTTP Content-Type!
-    if (ct.startsWith('video/')) {
-      return cacheAndReturn({
-        success: true,
-        source: 'direct',
-        mediaType: 'video',
-        videoUrl: finalProbedUrl,
-        title: 'Direct Video Link',
-        author: finalHost || 'Direct Link',
-        duration: null,
-        thumbnail: null
-      });
-    }
-
-    // If HTML page, extract embedded GIF / video from OpenGraph / meta / tags
-    if (probe.html) {
-      htmlExtracted = extractMediaFromHtml(probe.html, finalProbedUrl);
-      // If we found a concrete GIF or direct video (not a generic fallback og:image), return immediately!
-      if (htmlExtracted && !htmlExtracted.isFallbackImage) {
-        return cacheAndReturn(htmlExtracted);
+      // Did a short link (e.g. t.co, bit.ly, gph.is, pin.it) redirect to Twitter or GIPHY?
+      const finalHost = new URL(finalProbedUrl).hostname.replace(/^(www\.|mobile\.)/, '').toLowerCase();
+      if (finalProbedUrl !== url && (isTwitterHost(finalHost) || finalHost.includes('giphy.com'))) {
+        return await resolveMedia(finalProbedUrl);
       }
+
+      // Direct extensionless GIF / WebP / image stream detected via HTTP Content-Type!
+      if (ct.startsWith('image/')) {
+        return cacheAndReturn({
+          success: true,
+          source: 'direct',
+          mediaType: 'gif',
+          videoUrl: finalProbedUrl,
+          title: 'Direct GIF / Image',
+          author: finalHost || 'Direct Link',
+          duration: null,
+          thumbnail: finalProbedUrl
+        });
+      }
+
+      // Direct extensionless video stream detected via HTTP Content-Type!
+      if (ct.startsWith('video/')) {
+        return cacheAndReturn({
+          success: true,
+          source: 'direct',
+          mediaType: 'video',
+          videoUrl: finalProbedUrl,
+          title: 'Direct Video Link',
+          author: finalHost || 'Direct Link',
+          duration: null,
+          thumbnail: null
+        });
+      }
+
+      // If HTML page, extract embedded GIF / video from OpenGraph / meta / tags
+      if (probe.html) {
+        htmlExtracted = extractMediaFromHtml(probe.html, finalProbedUrl);
+        // If we found a concrete GIF or direct video (not a generic fallback og:image), return immediately!
+        if (htmlExtracted && !htmlExtracted.isFallbackImage) {
+          return cacheAndReturn(htmlExtracted);
+        }
+      }
+    } catch (probeErr) {
+      console.warn('HTTP probe notice:', probeErr.message);
     }
-  } catch (probeErr) {
-    console.warn('HTTP probe notice:', probeErr.message);
   }
 
   // 6. Universal yt-dlp Extraction (Handles Reddit, TikTok, Instagram, Pinterest, Tumblr, YouTube, Imgur, Streamable, etc.)
@@ -964,7 +971,7 @@ function extractAllFxTwitterMedia(tweetUrl) {
     const id = statusMatch[1];
 
     const apiUrl = `https://api.fxtwitter.com/i/status/${id}`;
-    https.get(apiUrl, { headers: { 'User-Agent': 'TwitStickerDownloader/1.0' } }, (res) => {
+    const req = https.get(apiUrl, { headers: { 'User-Agent': 'TwitStickerDownloader/1.0' }, timeout: 6000 }, (res) => {
       let data = '';
       res.on('data', chunk => data += chunk);
       res.on('end', () => {
@@ -1043,6 +1050,23 @@ function extractAllFxTwitterMedia(tweetUrl) {
             return reject(new Error('No downloadable media found in tweet'));
           }
 
+          // Include Audio Only (MP3) option for Twitter videos with audio
+          if (videos.some(v => v.type !== 'gif')) {
+            formats.push({
+              id: 'audio-mp3',
+              formatId: 'bestaudio',
+              type: 'audio',
+              label: 'Audio Only',
+              ext: 'mp3',
+              height: null,
+              filesize: null,
+              hasAudio: true,
+              needsMerge: true,
+              mode: 'audio',
+              url: null
+            });
+          }
+
           const firstVideo = videos[0];
           const firstPhoto = photos[0];
           resolve({
@@ -1062,7 +1086,9 @@ function extractAllFxTwitterMedia(tweetUrl) {
           reject(new Error('Invalid FxTwitter JSON'));
         }
       });
-    }).on('error', reject);
+    });
+    req.on('timeout', () => { req.destroy(); reject(new Error('FxTwitter timed out')); });
+    req.on('error', reject);
   });
 }
 
@@ -1218,12 +1244,20 @@ async function extractDownloadOptions(inputUrl) {
 
   const host = parsedUrl.hostname.replace(/^(www\.|mobile\.)/, '').toLowerCase();
 
-  // 1. Twitter / X: Try FxTwitter first for multi-photo/multi-video + fast bitrate variants, or yt-dlp
+  // 1. Twitter / X: Try FxTwitter JSON API FIRST (~300ms, zero Python spawn!), fallback to yt-dlp
   if (isTwitterHost(host)) {
     const statusMatch = url.match(/status\/(\d+)/);
-    // Try yt-dlp first (gives accurate resolutions + audio extraction support)
+    if (statusMatch) {
+      try {
+        const fxResult = await extractAllFxTwitterMedia(url);
+        return cacheResult(fxResult);
+      } catch (fxErr) {
+        console.warn('[Download] FxTwitter fast-path failed, falling back to yt-dlp:', fxErr.message);
+      }
+    }
+
     try {
-      const info = await extractWithYtDlp(url);
+      const info = await extractWithYtDlp(url, { timeoutMs: 25000 });
       const formats = buildDownloadFormatsFromYtDlp(info, url);
       if (formats.length > 0) {
         const bestVideo = formats.find(f => f.url) || formats[0];
@@ -1242,16 +1276,7 @@ async function extractDownloadOptions(inputUrl) {
         });
       }
     } catch (ytErr) {
-      console.warn('[Download] yt-dlp Twitter extraction failed, trying FxTwitter:', ytErr.message);
-    }
-
-    if (statusMatch) {
-      try {
-        const fxResult = await extractAllFxTwitterMedia(url);
-        return cacheResult(fxResult);
-      } catch (fxErr) {
-        console.warn('[Download] FxTwitter failed:', fxErr.message);
-      }
+      console.warn('[Download] yt-dlp Twitter fallback failed:', ytErr.message);
     }
   }
 
