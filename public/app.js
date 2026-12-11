@@ -425,7 +425,7 @@ document.addEventListener('DOMContentLoaded', () => {
     tabLinkContent.classList.add('hidden');
     if (tabDownloadContent) tabDownloadContent.classList.add('hidden');
     tabUploadContent.classList.add('hidden');
-    tabPresetContent.classList.add('hidden');
+    if (tabPresetContent) tabPresetContent.classList.add('hidden');
 
     if (activeTab === 'link') {
       tabLinkBtn.classList.add('bg-slate-800', 'text-[#25D366]');
@@ -439,7 +439,7 @@ document.addEventListener('DOMContentLoaded', () => {
       tabUploadBtn.classList.add('bg-slate-800', 'text-[#25D366]');
       tabUploadBtn.classList.remove('text-slate-400');
       tabUploadContent.classList.remove('hidden');
-    } else if (activeTab === 'preset') {
+    } else if (activeTab === 'preset' && tabPresetBtn && tabPresetContent) {
       tabPresetBtn.classList.add('bg-slate-800', 'text-[#25D366]');
       tabPresetBtn.classList.remove('text-slate-400');
       tabPresetContent.classList.remove('hidden');
@@ -450,8 +450,8 @@ document.addEventListener('DOMContentLoaded', () => {
   tabLinkBtn.addEventListener('click', () => switchTab('link'));
   if (tabDownloadBtn) tabDownloadBtn.addEventListener('click', () => switchTab('download'));
   tabUploadBtn.addEventListener('click', () => switchTab('upload'));
-  tabPresetBtn.addEventListener('click', () => switchTab('preset'));
-  quickTryBtn.addEventListener('click', () => switchTab('preset'));
+  if (tabPresetBtn) tabPresetBtn.addEventListener('click', () => switchTab('preset'));
+  if (quickTryBtn) quickTryBtn.addEventListener('click', () => switchTab('preset'));
 
   // Auto-select Download Media tab when landing on a *-downloader SEO route or ?tab=download
   if (
