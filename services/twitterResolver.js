@@ -1322,8 +1322,8 @@ async function extractDownloadOptions(inputUrl) {
   // If this was a YouTube link and yt-dlp failed, return a clear YouTube-specific error instead of scraping og:image
   if (isYouTubeUrl(url) && lastYtDlpError) {
     const rawMsg = lastYtDlpError.message || '';
-    if (/Sign in to confirm|not a bot/i.test(rawMsg)) {
-      throw new Error('YouTube temporarily rate-limited this server IP with a bot check. Try again in a moment, or try a Twitter/X, TikTok, Instagram, or Reddit link.');
+    if (/Sign in to confirm|not a bot|Failed to extract any player response/i.test(rawMsg)) {
+      throw new Error('YouTube blocked this cloud server IP. Try a Twitter/X, TikTok, Instagram, or Reddit link — or set YTDLP_COOKIES_B64 on your server for YouTube.');
     }
     if (/Private video|Video unavailable|age-restricted/i.test(rawMsg)) {
       throw new Error('This YouTube video is private, age-restricted, or unavailable.');

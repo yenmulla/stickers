@@ -18,9 +18,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Install latest yt-dlp[default] (includes EJS challenge solver for YouTube & 1000+ social sites)
-ARG YTDLP_CACHE_BUST=2026-12-11
-RUN pip3 install --no-cache-dir --break-system-packages --upgrade "yt-dlp[default]"
+# Install latest yt-dlp[default,curl-cffi] (EJS solver + browser TLS impersonation for YouTube & social sites)
+ARG YTDLP_CACHE_BUST=2026-12-11-v2
+RUN pip3 install --no-cache-dir --break-system-packages --upgrade "yt-dlp[default,curl-cffi]"
 
 # Create app directory
 WORKDIR /app
