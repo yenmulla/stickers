@@ -754,14 +754,18 @@ document.addEventListener('DOMContentLoaded', () => {
 
   fileInput.addEventListener('change', (e) => {
     if (e.target.files && e.target.files.length > 0) {
-      handleFileSelected(e.target.files[0]);
+      const picked = e.target.files[0];
+      fileInput.value = '';
+      handleFileSelected(picked);
     }
   });
 
   function handleFileSelected(file) {
     hideError();
-    if (!file.type.startsWith('video/') && !file.type.startsWith('image/')) {
-      return showError('Unsupported File', 'Please upload a video (.mp4, .webm, .mov) or animated GIF.');
+    const mime = (file.type || '').toLowerCase();
+    const hasAllowedExt = /\.(mp4|webm|mov|m4v|mkv|avi|gif|webp|apng|png|jpe?g)$/i.test(file.name || '');
+    if (!mime.startsWith('video/') && !mime.startsWith('image/') && !hasAllowedExt) {
+      return showError('Unsupported File', 'Please upload a video (.mp4, .webm, .mov) or animated GIF/photo.');
     }
 
     trackEvent('upload_media_file', { 

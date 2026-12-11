@@ -235,7 +235,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/style.css?v=2">
   <!-- Firebase Web SDK (Compat) for Account Sign-In & Pro Sync -->
   <script defer src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script defer src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
@@ -503,7 +503,7 @@
       <!-- Tab 2: Upload File -->
       <div id="tabUploadContent" class="hidden">
         <div id="dropZone" class="border-2 border-dashed border-slate-700 hover:border-[#25D366] rounded-xl p-8 text-center cursor-pointer transition bg-slate-950/40 hover:bg-slate-950/60 group">
-          <input type="file" id="fileInput" accept="video/mp4,video/webm,video/quicktime,image/gif,image/webp" class="hidden">
+          <input type="file" id="fileInput" accept="*/*" class="hidden">
           <div class="w-14 h-14 mx-auto mb-3 rounded-full bg-slate-800/80 group-hover:bg-[#25D366]/10 flex items-center justify-center text-slate-400 group-hover:text-[#25D366] transition">
             <i data-lucide="upload-cloud" class="w-7 h-7"></i>
           </div>
@@ -1851,7 +1851,7 @@
   </div>
 
   <script src="/pro.js?v=8"></script>
-  <script src="/app.js?v=3"></script>
+  <script src="/app.js?v=4"></script>
 </body>
 </html>
 
