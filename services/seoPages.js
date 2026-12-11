@@ -255,6 +255,184 @@ const SEO_PAGES = {
         a: 'Yes. After compression, TwitSticker injects a valid WhatsApp EXIF chunk containing sticker pack ID, pack name, publisher, and emoji tags so WhatsApp recognizes it natively.'
       }
     ]
+  },
+
+  'twitter-video-downloader': {
+    slug: 'twitter-video-downloader',
+    shortLabel: 'Twitter / X Video Downloader',
+    title: 'Twitter & X Video Downloader — Save HD MP4 Videos, GIFs & Photos Free',
+    description: 'Free online Twitter / X video downloader. Save any public X video, GIF, photo, or MP3 audio in 1080p/720p HD with zero watermarks and no login required. Works on Android, iPhone & PC.',
+    keywords: 'twitter video downloader, x video downloader, download twitter video hd, save twitter video, twitter gif downloader, download x video mp4, twitter mp3 downloader, save tweet video iphone android',
+    h1Html: 'Free <span class="text-[#1DA1F2]">Twitter &amp; X Video</span> <span class="text-[#25D366]">Downloader (HD)</span>',
+    heroSubtitle: 'Paste any public X or Twitter link to download 1080p/720p HD MP4 videos, animated GIFs, original photos, or MP3 audio in 1 click — or turn any tweet into a WhatsApp sticker.',
+    guideHeading: 'How to Download <span class="text-[#1DA1F2]">Twitter / X Videos</span> in <span class="text-[#25D366]">HD MP4 &amp; MP3</span>',
+    guideSubheading: 'Fast, private, and watermark-free Twitter/X video, GIF, and photo saver that works on any browser.',
+    howToName: 'How to Download a Video or GIF from Twitter / X',
+    howToSteps: [
+      { name: 'Copy the Tweet Link', text: 'Tap Share on any public Twitter or X post containing a video, GIF, or photo and tap Copy link.' },
+      { name: 'Paste into Download Media', text: 'Paste the x.com or twitter.com URL into the Download Media tab above and click Get Downloads.' },
+      { name: 'Choose Quality (1080p, 720p, or MP3)', text: 'Pick your preferred MP4 resolution, original photo, or Audio Only MP3 format.' },
+      { name: 'Save or Make a Sticker', text: 'Tap the download button to save directly to your device, or click Turn into WhatsApp Sticker.' }
+    ],
+    faqs: [
+      {
+        icon: 'download',
+        q: 'How do I download videos from Twitter / X in HD?',
+        a: 'Copy the tweet link, paste it into the Download Media tab above, and click Get Downloads. TwitSticker extracts every available bitrate (1080p, 720p, 480p) so you can save the highest-quality MP4 directly.'
+      },
+      {
+        icon: 'image',
+        q: 'Can I download Twitter GIFs and multi-photo tweets?',
+        a: 'Yes! TwitSticker supports Twitter animated GIFs (saved as crisp MP4 or converted to WhatsApp stickers) as well as single and multi-photo posts.'
+      },
+      {
+        icon: 'music',
+        q: 'Can I extract MP3 audio from a Twitter / X video?',
+        a: 'Yes. Every video post includes an Audio Only (MP3) download option that extracts clean 192 kbps MP3 audio automatically.'
+      },
+      {
+        icon: 'shield-check',
+        q: 'Is this Twitter video downloader free and safe?',
+        a: '100% free with no login, no software installation, and no watermarks. Only public tweets are accessed.'
+      }
+    ]
+  },
+
+  'tiktok-video-downloader': {
+    slug: 'tiktok-video-downloader',
+    shortLabel: 'TikTok Video Downloader',
+    title: 'TikTok Video Downloader — Save HD MP4 Videos & MP3 Audio Online',
+    description: 'Download TikTok videos in HD MP4 or extract MP3 audio online for free. Fast TikTok video saver for Android, iPhone, and PC — plus 1-click TikTok to WhatsApp animated sticker conversion.',
+    keywords: 'tiktok video downloader, download tiktok video mp4, save tiktok video hd, tiktok mp3 downloader, tiktok to whatsapp sticker, online tiktok downloader free',
+    h1Html: 'Free <span class="text-[#1DA1F2]">TikTok Video</span> &amp; <span class="text-[#25D366]">MP3 Downloader</span>',
+    heroSubtitle: 'Paste any public TikTok link to save HD MP4 videos or MP3 audio directly to your phone or computer — or turn viral TikTok clips into 512×512 WhatsApp stickers.',
+    guideHeading: 'How to Save <span class="text-[#1DA1F2]">TikTok Videos</span> &amp; <span class="text-[#25D366]">Audio</span>',
+    guideSubheading: 'Works on iOS Safari, Android Chrome, and desktop browsers with zero app installation.',
+    howToName: 'How to Download a TikTok Video or MP3 Audio',
+    howToSteps: [
+      { name: 'Copy the TikTok Link', text: 'Tap Share on any public TikTok video and select Copy link.' },
+      { name: 'Paste & Fetch Formats', text: 'Paste the link into the Download Media tab and click Get Downloads.' },
+      { name: 'Pick HD MP4 or MP3 Audio', text: 'Select your preferred video quality or Audio Only MP3 to save immediately.' },
+      { name: 'Optional: Convert to WhatsApp Sticker', text: 'Click Turn into WhatsApp Sticker to trim and export the clip as a 512x512 animated sticker.' }
+    ],
+    faqs: [
+      {
+        icon: 'download',
+        q: 'Can I download TikTok videos on iPhone and Android?',
+        a: 'Yes! TwitSticker works directly in Safari on iPhone/iPad and Chrome on Android with no app required.'
+      },
+      {
+        icon: 'music',
+        q: 'Can I save just the sound from a TikTok video as MP3?',
+        a: 'Yes. Select the Audio Only (MP3) button after fetching the TikTok link to download the audio track.'
+      },
+      {
+        icon: 'sparkles',
+        q: 'Can I turn a TikTok clip into a WhatsApp animated sticker?',
+        a: 'Yes! Click Turn into WhatsApp Sticker on the download card to trim the best 2–3.5 seconds into an official 512x512 WebP sticker under 500 KB.'
+      }
+    ]
+  },
+
+  'instagram-video-downloader': {
+    slug: 'instagram-video-downloader',
+    shortLabel: 'Instagram Reels & Video Downloader',
+    title: 'Instagram Reels & Video Downloader — Save HD MP4 & Audio Free',
+    description: 'Free online Instagram Reels and video downloader. Save public Instagram Reels, videos, and MP3 audio in HD MP4 on iPhone, Android, and desktop — no login required.',
+    keywords: 'instagram video downloader, instagram reels downloader, download instagram reels mp4, save ig video hd, instagram audio downloader, ig reels to whatsapp sticker',
+    h1Html: 'Free <span class="text-[#1DA1F2]">Instagram Reels</span> &amp; <span class="text-[#25D366]">Video Downloader</span>',
+    heroSubtitle: 'Paste any public Instagram Reel or video post link to download HD MP4 video or MP3 audio — or convert Reels into animated WhatsApp stickers in seconds.',
+    guideHeading: 'How to Download <span class="text-[#1DA1F2]">Instagram Reels</span> &amp; <span class="text-[#25D366]">Videos</span>',
+    guideSubheading: 'Save public Reels and video posts cleanly in MP4 or MP3 without logging into Instagram.',
+    howToName: 'How to Download Instagram Reels and Videos',
+    howToSteps: [
+      { name: 'Copy the Instagram Link', text: 'Tap the Share / three-dot icon on any public Instagram Reel or video and copy the link.' },
+      { name: 'Paste into TwitSticker', text: 'Paste the URL into the Download Media tab above and click Get Downloads.' },
+      { name: 'Choose HD MP4 or MP3', text: 'Click the video quality or Audio Only MP3 button to download straight to your device.' }
+    ],
+    faqs: [
+      {
+        icon: 'download',
+        q: 'Does this work for Instagram Reels?',
+        a: 'Yes, public Instagram Reels and video posts can be downloaded in HD MP4 or extracted to MP3 audio.'
+      },
+      {
+        icon: 'shield-check',
+        q: 'Do I need to sign in to my Instagram account?',
+        a: 'No login is needed for public Instagram links. Private accounts cannot be accessed.'
+      },
+      {
+        icon: 'sparkles',
+        q: 'Can I convert an Instagram Reel into a WhatsApp sticker?',
+        a: 'Yes! Click Turn into WhatsApp Sticker after loading the Reel to trim and export a 512x512 animated WebP sticker.'
+      }
+    ]
+  },
+
+  'reddit-video-downloader': {
+    slug: 'reddit-video-downloader',
+    shortLabel: 'Reddit Video Downloader',
+    title: 'Reddit Video Downloader with Sound — Save HD MP4 Videos & GIFs Free',
+    description: 'Download Reddit videos with audio merged in HD MP4. Free online v.redd.it and Reddit GIF downloader for mobile & desktop — plus 1-click Reddit to WhatsApp sticker maker.',
+    keywords: 'reddit video downloader, reddit video downloader with sound, download reddit video with audio, save v.redd.it mp4, reddit gif downloader, reddit to whatsapp sticker',
+    h1Html: 'Free <span class="text-[#1DA1F2]">Reddit Video</span> <span class="text-[#25D366]">Downloader (With Sound)</span>',
+    heroSubtitle: 'Paste any Reddit post link to download HD MP4 videos with audio automatically merged — or convert Reddit clips and GIFs into WhatsApp stickers.',
+    guideHeading: 'Download <span class="text-[#1DA1F2]">Reddit Videos</span> with <span class="text-[#25D366]">Audio Merged</span>',
+    guideSubheading: 'Reddit splits video and audio into separate DASH streams — TwitSticker merges them automatically into one clean MP4.',
+    howToName: 'How to Download a Reddit Video with Sound',
+    howToSteps: [
+      { name: 'Copy the Reddit Post Link', text: 'Tap Share on any Reddit video or GIF post and copy the link.' },
+      { name: 'Paste into Download Media', text: 'Paste the reddit.com or redd.it link above and click Get Downloads.' },
+      { name: 'Download MP4 with Audio', text: 'Pick your desired resolution (1080p, 720p, 480p) and TwitSticker merges video + audio into a playable MP4.' }
+    ],
+    faqs: [
+      {
+        icon: 'volume-2',
+        q: 'Why do downloaded Reddit videos usually have no sound?',
+        a: 'Reddit hosts video and audio in separate DASH streams. TwitSticker automatically merges both tracks using FFmpeg so your saved MP4 plays with full sound everywhere.'
+      },
+      {
+        icon: 'sparkles',
+        q: 'Can I turn a Reddit video or GIF into a WhatsApp sticker?',
+        a: 'Yes! Click Turn into WhatsApp Sticker to crop, trim, and compress any Reddit clip under 500 KB.'
+      }
+    ]
+  },
+
+  'social-media-video-downloader': {
+    slug: 'social-media-video-downloader',
+    shortLabel: 'All-in-One Media Downloader',
+    title: 'All-in-One Social Media Video Downloader — Twitter/X, TikTok, IG, Reddit, YouTube',
+    description: 'Free universal social media video & MP3 downloader. Download HD MP4 videos, GIFs, photos, and audio from Twitter/X, TikTok, Instagram, Reddit, YouTube, Facebook, Pinterest, Imgur & GIPHY.',
+    keywords: 'social media video downloader, all in one video downloader, twitter video downloader, tiktok downloader, instagram reels downloader, reddit video downloader, youtube mp4 downloader, pinterest video downloader, facebook video downloader, free online video saver',
+    h1Html: 'All-in-One <span class="text-[#1DA1F2]">Social Media</span> <span class="text-[#25D366]">Video Downloader</span>',
+    heroSubtitle: 'One fast, free tool to download HD MP4 videos, GIFs, photos, and MP3 audio from Twitter/X, TikTok, Instagram, Reddit, YouTube, Facebook, Pinterest, Imgur &amp; GIPHY — plus convert any clip into a WhatsApp sticker.',
+    guideHeading: 'Download Videos from <span class="text-[#1DA1F2]">Every Major Platform</span> in <span class="text-[#25D366]">1 Click</span>',
+    guideSubheading: 'No browser extensions, no apps, no watermarks — just paste a link and save.',
+    howToName: 'How to Download Videos from Any Social Media Site',
+    howToSteps: [
+      { name: 'Copy Any Public Post Link', text: 'Copy a link from Twitter/X, TikTok, Instagram, Reddit, YouTube, Facebook, Pinterest, Imgur, or GIPHY.' },
+      { name: 'Paste into Download Media', text: 'Paste the URL into the Download Media tab and click Get Downloads.' },
+      { name: 'Choose MP4 Quality, Photo, or MP3', text: 'Pick 1080p/720p/480p MP4, original photo/GIF, or Audio Only MP3 to download immediately.' },
+      { name: 'Turn Any Clip into a WhatsApp Sticker', text: 'Want to react in chat? Click Turn into WhatsApp Sticker to export a 512x512 animated sticker.' }
+    ],
+    faqs: [
+      {
+        icon: 'globe',
+        q: 'Which social media platforms are supported?',
+        a: 'TwitSticker supports Twitter/X, TikTok, Instagram, Reddit, YouTube, Facebook, Pinterest, Threads, Bluesky, Vimeo, Twitch clips, Streamable, Imgur, GIPHY, Tenor, and direct .mp4/.gif links.'
+      },
+      {
+        icon: 'music',
+        q: 'Can I download MP3 audio from social media videos?',
+        a: 'Yes! Any video link shows an Audio Only (MP3) option alongside HD MP4 resolutions.'
+      },
+      {
+        icon: 'smartphone',
+        q: 'Does it work on iPhone, Android, Windows, and Mac?',
+        a: 'Yes — it runs 100% in your web browser with no app install or login required.'
+      }
+    ]
   }
 };
 

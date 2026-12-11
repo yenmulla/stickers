@@ -861,7 +861,480 @@ async function resolveMedia(inputUrl) {
   throw new Error('Could not find a GIF or video at this link. Try pasting a direct .gif / .mp4 link or a post URL from GIPHY, Tenor, Imgur, Reddit, Twitter/X, or Pinterest.');
 }
 
+// ==============================================================================
+// MULTI-PLATFORM MEDIA DOWNLOADER (Twitter/X, TikTok, Instagram, Reddit, YouTube, etc.)
+// ==============================================================================
+
+const downloadCache = new Map();
+const DOWNLOAD_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, item] of downloadCache.entries()) {
+    if (now - item.timestamp > DOWNLOAD_CACHE_TTL_MS) {
+      downloadCache.delete(key);
+    }
+  }
+}, 15 * 60 * 1000);
+
+function detectPlatform(host, extractorKey) {
+  const raw = `${(extractorKey || '').toLowerCase()} ${(host || '').toLowerCase()}`;
+  if (raw.includes('twitter') || raw.includes('x.com') || raw.includes('fxtwitter') || raw.includes('vxtwitter') || raw.includes('fixupx')) return 'Twitter / X';
+  if (raw.includes('tiktok')) return 'TikTok';
+  if (raw.includes('instagram')) return 'Instagram';
+  if (raw.includes('reddit') || raw.includes('redd.it')) return 'Reddit';
+  if (raw.includes('youtube') || raw.includes('youtu.be')) return 'YouTube';
+  if (raw.includes('facebook') || raw.includes('fb.watch') || raw.includes('fb.com')) return 'Facebook';
+  if (raw.includes('pinterest') || raw.includes('pin.it')) return 'Pinterest';
+  if (raw.includes('threads.net')) return 'Threads';
+  if (raw.includes('bsky.app') || raw.includes('bluesky')) return 'Bluesky';
+  if (raw.includes('vimeo')) return 'Vimeo';
+  if (raw.includes('twitch')) return 'Twitch';
+  if (raw.includes('streamable')) return 'Streamable';
+  if (raw.includes('tumblr')) return 'Tumblr';
+  if (raw.includes('giphy')) return 'GIPHY';
+  if (raw.includes('tenor')) return 'Tenor';
+  if (raw.includes('imgur')) return 'Imgur';
+  return host || 'Social Media';
+}
+
+function formatQualityBadge(height) {
+  if (!height) return 'Original';
+  if (height >= 2160) return '4K UHD';
+  if (height >= 1440) return '1440p QHD';
+  if (height >= 1080) return '1080p Full HD';
+  if (height >= 720) return '720p HD';
+  if (height >= 480) return '480p SD';
+  return `${height}p`;
+}
+
+/**
+ * Extracts all video & photo variants from FxTwitter (supports multi-photo/multi-video tweets)
+ */
+function extractAllFxTwitterMedia(tweetUrl) {
+  return new Promise((resolve, reject) => {
+    const statusMatch = tweetUrl.match(/status\/(\d+)/);
+    if (!statusMatch) return reject(new Error('No tweet status ID found'));
+    const id = statusMatch[1];
+
+    const apiUrl = `https://api.fxtwitter.com/i/status/${id}`;
+    https.get(apiUrl, { headers: { 'User-Agent': 'TwitStickerDownloader/1.0' } }, (res) => {
+      let data = '';
+      res.on('data', chunk => data += chunk);
+      res.on('end', () => {
+        try {
+          const json = JSON.parse(data);
+          const tweet = json && json.tweet;
+          if (!tweet || !tweet.media) {
+            return reject(new Error('No media in FxTwitter response'));
+          }
+
+          const formats = [];
+          const videos = tweet.media.videos || [];
+          const photos = tweet.media.photos || [];
+
+          videos.forEach((vid, idx) => {
+            const prefix = videos.length > 1 ? `Video ${idx + 1} • ` : '';
+            const variants = (vid.formats || [])
+              .filter(v => v.url && (v.container === 'mp4' || /\.mp4(\?|$)/i.test(v.url)))
+              .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+
+            if (variants.length > 0) {
+              const seen = new Set();
+              variants.forEach((v, vIdx) => {
+                if (seen.has(v.url)) return;
+                seen.add(v.url);
+                const resMatch = v.url.match(/\/(\d+)x(\d+)\//);
+                const height = resMatch ? Math.min(parseInt(resMatch[1], 10), parseInt(resMatch[2], 10)) : null;
+                const qualityLabel = height
+                  ? formatQualityBadge(height)
+                  : (vIdx === 0 ? 'Best HD' : vIdx === variants.length - 1 ? 'Data Saver' : 'Standard');
+                formats.push({
+                  id: `fx-vid-${idx}-${vIdx}`,
+                  type: 'video',
+                  label: `${prefix}${qualityLabel}`,
+                  ext: 'mp4',
+                  height: height || (vIdx === 0 ? 720 : 480),
+                  filesize: null,
+                  hasAudio: true,
+                  needsMerge: false,
+                  url: v.url
+                });
+              });
+            } else if (vid.url) {
+              formats.push({
+                id: `fx-vid-${idx}`,
+                type: 'video',
+                label: `${prefix}${vid.type === 'gif' ? 'Animated GIF (MP4)' : 'Best HD'}`,
+                ext: 'mp4',
+                height: vid.height || 720,
+                filesize: null,
+                hasAudio: vid.type !== 'gif',
+                needsMerge: false,
+                url: vid.url
+              });
+            }
+          });
+
+          photos.forEach((photo, idx) => {
+            if (!photo.url) return;
+            const extMatch = photo.url.match(/\.(jpe?g|png|webp|gif)(\?|$)/i);
+            const ext = extMatch ? extMatch[1].toLowerCase().replace('jpeg', 'jpg') : 'jpg';
+            formats.push({
+              id: `fx-photo-${idx}`,
+              type: 'image',
+              label: photos.length > 1 ? `Photo ${idx + 1} (Original)` : 'Original Photo',
+              ext,
+              height: photo.height || null,
+              filesize: null,
+              hasAudio: false,
+              needsMerge: false,
+              url: photo.url
+            });
+          });
+
+          if (formats.length === 0) {
+            return reject(new Error('No downloadable media found in tweet'));
+          }
+
+          const firstVideo = videos[0];
+          const firstPhoto = photos[0];
+          resolve({
+            success: true,
+            platform: 'Twitter / X',
+            source: 'twitter',
+            mediaType: videos.length > 0 ? 'video' : 'image',
+            title: tweet.text || 'Twitter Media',
+            author: tweet.author ? `@${tweet.author.screen_name}` : 'Twitter User',
+            duration: firstVideo ? (firstVideo.duration || null) : null,
+            thumbnail: (firstVideo && firstVideo.thumbnail_url) || (firstPhoto && firstPhoto.url) || tweet.author?.avatar_url || null,
+            sourceUrl: tweetUrl,
+            bestUrl: formats[0].url,
+            formats
+          });
+        } catch (e) {
+          reject(new Error('Invalid FxTwitter JSON'));
+        }
+      });
+    }).on('error', reject);
+  });
+}
+
+/**
+ * Builds clean, deduplicated download format options from a yt-dlp info JSON object
+ */
+function buildDownloadFormatsFromYtDlp(info, sourceUrl) {
+  const rawFormats = Array.isArray(info.formats) ? info.formats : [];
+  const hasSeparateAudio = rawFormats.some(f => f.acodec && f.acodec !== 'none' && (!f.vcodec || f.vcodec === 'none'));
+
+  // Collect progressive video+audio MP4/WebM formats first
+  const progressiveByHeight = new Map();
+  const adaptiveByHeight = new Map();
+
+  for (const f of rawFormats) {
+    if (!f.url || !f.vcodec || f.vcodec === 'none') continue;
+    if (f.url.includes('.m3u8') || f.protocol === 'm3u8' || f.protocol === 'm3u8_native') continue;
+
+    const ext = (f.ext || 'mp4').toLowerCase();
+    if (!['mp4', 'webm', 'mov', 'gif'].includes(ext)) continue;
+
+    const height = f.height || 0;
+    const key = height || 480;
+    const hasAudio = Boolean(f.acodec && f.acodec !== 'none');
+    const filesize = f.filesize || f.filesize_approx || null;
+    const isMp4 = ext === 'mp4';
+
+    if (hasAudio) {
+      const existing = progressiveByHeight.get(key);
+      // Prefer MP4 over WebM, then higher tbr/bitrate
+      if (!existing || (isMp4 && existing.ext !== 'mp4') || (isMp4 === (existing.ext === 'mp4') && (f.tbr || 0) > (existing.tbr || 0))) {
+        progressiveByHeight.set(key, {
+          id: `prog-${f.format_id || key}`,
+          formatId: f.format_id || null,
+          type: ext === 'gif' ? 'gif' : 'video',
+          label: formatQualityBadge(height),
+          ext,
+          height,
+          filesize,
+          tbr: f.tbr || 0,
+          hasAudio: true,
+          needsMerge: false,
+          url: f.url
+        });
+      }
+    } else if (hasSeparateAudio && height >= 360) {
+      const existing = adaptiveByHeight.get(key);
+      if (!existing || (isMp4 && existing.ext !== 'mp4') || (isMp4 === (existing.ext === 'mp4') && (f.tbr || 0) > (existing.tbr || 0))) {
+        adaptiveByHeight.set(key, {
+          id: `merge-${f.format_id || key}`,
+          formatId: f.format_id || null,
+          type: 'video',
+          label: formatQualityBadge(height),
+          ext: 'mp4',
+          height,
+          filesize,
+          tbr: f.tbr || 0,
+          hasAudio: true,
+          needsMerge: true,
+          url: f.url
+        });
+      }
+    }
+  }
+
+  // Combine progressive + higher-res adaptive (only add adaptive if progressive doesn't already cover that height)
+  const combined = new Map(progressiveByHeight);
+  for (const [h, fmt] of adaptiveByHeight.entries()) {
+    if (!combined.has(h) && h <= 1080) {
+      combined.set(h, fmt);
+    }
+  }
+
+  let formats = Array.from(combined.values())
+    .sort((a, b) => (b.height || 0) - (a.height || 0))
+    .slice(0, 5)
+    .map(({ tbr, ...rest }) => rest);
+
+  // Fallback if no progressive/adaptive formats matched (e.g. HLS-only or direct info.url)
+  if (formats.length === 0) {
+    const picked = pickBestYtDlpFormat(info);
+    if (picked.videoUrl) {
+      const isHls = picked.videoUrl.includes('.m3u8');
+      formats.push({
+        id: 'best-default',
+        formatId: 'best',
+        type: picked.mediaType === 'gif' ? 'gif' : 'video',
+        label: info.height ? formatQualityBadge(info.height) : 'Best Quality',
+        ext: picked.mediaType === 'gif' ? 'gif' : 'mp4',
+        height: info.height || null,
+        filesize: info.filesize || info.filesize_approx || null,
+        hasAudio: true,
+        needsMerge: isHls,
+        url: picked.videoUrl
+      });
+    }
+  }
+
+  // Add Audio-Only MP3 option for videos that have audio
+  const isVideoWithAudio = formats.some(f => f.type === 'video' && f.hasAudio);
+  if (isVideoWithAudio && sourceUrl) {
+    formats.push({
+      id: 'audio-mp3',
+      formatId: 'bestaudio',
+      type: 'audio',
+      label: 'Audio Only',
+      ext: 'mp3',
+      height: null,
+      filesize: null,
+      hasAudio: true,
+      needsMerge: true,
+      mode: 'audio',
+      url: null
+    });
+  }
+
+  return formats;
+}
+
+/**
+ * Inspects any social media URL and returns all downloadable media formats/qualities.
+ * Supports Twitter/X, TikTok, Instagram, Reddit, YouTube, Pinterest, Facebook, Imgur, GIPHY, Tenor, etc.
+ */
+async function extractDownloadOptions(inputUrl) {
+  let url = (inputUrl || '').trim();
+  if (!url) throw new Error('Please paste a valid social media link');
+
+  const urlMatch = url.match(/https?:\/\/[^\s<>"']+/i);
+  if (urlMatch) {
+    url = urlMatch[0].replace(/[.,!?;:)]+$/, '');
+  }
+  if (!/^https?:\/\//i.test(url)) {
+    url = 'https://' + url;
+  }
+
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(url);
+  } catch (e) {
+    throw new Error('Please enter a valid URL');
+  }
+
+  const normKey = normalizeCacheKey(url);
+  const cached = downloadCache.get(normKey);
+  if (cached && (Date.now() - cached.timestamp < DOWNLOAD_CACHE_TTL_MS)) {
+    return { ...cached.data, cached: true };
+  }
+
+  function cacheResult(result) {
+    downloadCache.set(normKey, { timestamp: Date.now(), data: result });
+    return result;
+  }
+
+  const host = parsedUrl.hostname.replace(/^(www\.|mobile\.)/, '').toLowerCase();
+
+  // 1. Twitter / X: Try FxTwitter first for multi-photo/multi-video + fast bitrate variants, or yt-dlp
+  if (isTwitterHost(host)) {
+    const statusMatch = url.match(/status\/(\d+)/);
+    // Try yt-dlp first (gives accurate resolutions + audio extraction support)
+    try {
+      const info = await extractWithYtDlp(url);
+      const formats = buildDownloadFormatsFromYtDlp(info, url);
+      if (formats.length > 0) {
+        const bestVideo = formats.find(f => f.url) || formats[0];
+        return cacheResult({
+          success: true,
+          platform: 'Twitter / X',
+          source: 'twitter',
+          mediaType: bestVideo.type === 'gif' ? 'gif' : 'video',
+          title: info.title || info.description || 'Twitter Video',
+          author: info.uploader || (info.channel ? `@${info.channel}` : 'Twitter User'),
+          duration: info.duration || null,
+          thumbnail: info.thumbnail || null,
+          sourceUrl: url,
+          bestUrl: bestVideo.url || null,
+          formats
+        });
+      }
+    } catch (ytErr) {
+      console.warn('[Download] yt-dlp Twitter extraction failed, trying FxTwitter:', ytErr.message);
+    }
+
+    if (statusMatch) {
+      try {
+        const fxResult = await extractAllFxTwitterMedia(url);
+        return cacheResult(fxResult);
+      } catch (fxErr) {
+        console.warn('[Download] FxTwitter failed:', fxErr.message);
+      }
+    }
+  }
+
+  // 2. Universal yt-dlp extraction (TikTok, Instagram, Reddit, YouTube, Pinterest, Facebook, Twitch, Vimeo, etc.)
+  const isDirectMediaExt = /\.(mp4|gif|webm|mov|m4v|webp|apng|png|jpe?g)(\?.*)?$/i.test(parsedUrl.pathname);
+  if (!isDirectMediaExt && !host.includes('giphy.com') && !host.includes('tenor.com')) {
+    try {
+      const info = await extractWithYtDlp(url);
+      const formats = buildDownloadFormatsFromYtDlp(info, url);
+      if (formats.length > 0) {
+        const bestVideo = formats.find(f => f.url && !f.needsMerge) || formats.find(f => f.url) || formats[0];
+        return cacheResult({
+          success: true,
+          platform: detectPlatform(host, info.extractor_key),
+          source: info.extractor_key ? info.extractor_key.toLowerCase() : host,
+          mediaType: bestVideo.type === 'gif' ? 'gif' : 'video',
+          title: info.title || info.description || 'Social Media Video',
+          author: info.uploader || info.channel || host,
+          duration: info.duration || null,
+          thumbnail: info.thumbnail || null,
+          sourceUrl: url,
+          bestUrl: bestVideo.url || null,
+          formats
+        });
+      }
+    } catch (ytErr) {
+      console.warn('[Download] yt-dlp universal extraction notice:', ytErr.message);
+    }
+  }
+
+  // 3. Fallback to standard resolveMedia (handles GIPHY, Tenor, Imgur, direct links, OpenGraph pages, VxTwitter)
+  const resolved = await resolveMedia(url);
+  const extMatch = (resolved.videoUrl || '').match(/\.(mp4|gif|webm|mov|webp|png|jpe?g)(\?|$)/i);
+  const ext = extMatch ? extMatch[1].toLowerCase().replace('jpeg', 'jpg') : (resolved.mediaType === 'gif' ? 'gif' : 'mp4');
+  const isImage = ['png', 'jpg', 'webp'].includes(ext);
+
+  return cacheResult({
+    success: true,
+    platform: detectPlatform(host, resolved.source),
+    source: resolved.source || host,
+    mediaType: isImage ? 'image' : (resolved.mediaType || 'video'),
+    title: resolved.title || 'Media Download',
+    author: resolved.author || host,
+    duration: resolved.duration || null,
+    thumbnail: resolved.thumbnail || (isImage || ext === 'gif' ? resolved.videoUrl : null),
+    sourceUrl: url,
+    bestUrl: resolved.videoUrl,
+    formats: [
+      {
+        id: 'direct-original',
+        type: isImage ? 'image' : (ext === 'gif' ? 'gif' : 'video'),
+        label: 'Original Quality',
+        ext,
+        height: null,
+        filesize: null,
+        hasAudio: !isImage && ext !== 'gif',
+        needsMerge: false,
+        url: resolved.videoUrl
+      }
+    ]
+  });
+}
+
+/**
+ * Downloads & optionally merges video+audio or extracts MP3 audio using yt-dlp + FFmpeg
+ */
+function downloadWithYtDlp(sourceUrl, outputPath, { formatId, mode } = {}) {
+  return new Promise((resolve, reject) => {
+    const python = process.platform === 'win32' ? 'python' : (process.env.PYTHON_BIN || 'python3');
+    const ffmpegPath = process.env.FFMPEG_PATH || require('ffmpeg-static');
+    const args = [
+      '-m', 'yt_dlp',
+      '--no-warnings',
+      '--no-check-certificates',
+      '--no-playlist',
+      '--max-filesize', '150M'
+    ];
+
+    if (ffmpegPath) {
+      args.push('--ffmpeg-location', ffmpegPath);
+    }
+
+    if (mode === 'audio') {
+      args.push('-x', '--audio-format', 'mp3', '--audio-quality', '192K');
+    } else if (formatId && formatId !== 'best') {
+      args.push('-f', `${formatId}+bestaudio[ext=m4a]/${formatId}+bestaudio/best[ext=mp4]/best`, '--merge-output-format', 'mp4');
+    } else {
+      args.push('-f', 'bestvideo[ext=mp4][height<=1080]+bestaudio[ext=m4a]/best[ext=mp4]/best', '--merge-output-format', 'mp4');
+    }
+
+    args.push('-o', outputPath, sourceUrl);
+
+    let stderr = '';
+    let settled = false;
+    const proc = spawn(python, args);
+
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        try { proc.kill('SIGKILL'); } catch (e) {}
+        reject(new Error('Media download timed out (file may be too large)'));
+      }
+    }, 90000);
+
+    proc.stderr.on('data', chunk => stderr += chunk);
+
+    proc.on('close', code => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code === 0) {
+        resolve(outputPath);
+      } else {
+        reject(new Error(stderr.trim().split('\n').slice(-2).join(' ') || `yt-dlp download failed (code ${code})`));
+      }
+    });
+
+    proc.on('error', err => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    });
+  });
+}
+
 module.exports = {
   resolveMedia,
-  extractWithYtDlp
+  extractWithYtDlp,
+  extractDownloadOptions,
+  downloadWithYtDlp
 };

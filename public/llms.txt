@@ -1,33 +1,39 @@
 # TwitSticker (gifsticker.site)
 
-> Free online GIF & video to WhatsApp animated sticker converter. Turn Twitter/X videos, GIPHY, Tenor, Reddit, Imgur, Discord, Pinterest links, or local MP4/WebM/MOV/GIF files into official 512x512 transparent animated WhatsApp stickers under 500 KB in 1 click.
+> Free online Twitter/X & social media video downloader (TikTok, Instagram Reels, Reddit, YouTube, Pinterest, Facebook, Imgur, GIPHY) and WhatsApp animated sticker maker. Download HD MP4 videos, photos, GIFs, and MP3 audio — or convert any clip into an official 512x512 transparent animated WhatsApp sticker under 500 KB in 1 click.
 
 ## Target Search Queries & Topics
+- twitter video downloader / x video downloader / download twitter video hd / save twitter gif / twitter mp3 downloader
+- tiktok video downloader / download tiktok video mp4 / tiktok mp3 downloader
+- instagram reels downloader / instagram video downloader / save ig video hd
+- reddit video downloader with sound / download v.redd.it with audio
+- social media video downloader / youtube mp4 mp3 downloader / facebook video downloader / pinterest video downloader
 - twitter gifs to whatsapp stickers / twitter to whatsapp sticker / convert twitter video to whatsapp sticker
 - videos to whatsapp stickers / mp4 to whatsapp sticker / mov to whatsapp sticker / webm to whatsapp animated sticker
-- photos to whatsapp stickers / images to whatsapp stickers / gif to whatsapp sticker
-- reddit gifs to whatsapp stickers / reddit video to whatsapp sticker / imgur gif to whatsapp sticker
-- giphy to whatsapp sticker / tenor gif to whatsapp sticker
-- animated whatsapp sticker maker online / 512x512 animated webp sticker generator
-- whatsapp sticker 500kb compressor / free whatsapp sticker creator no watermark
+- gif to whatsapp sticker / giphy to whatsapp sticker / tenor gif to whatsapp sticker / reddit gifs to whatsapp stickers
+- animated whatsapp sticker maker online / 512x512 animated webp sticker generator / whatsapp sticker 500kb compressor
 
-## Main Converter
-- [TwitSticker Home (All-in-One Converter)](https://gifsticker.site/): Convert Twitter/X GIFs, Reddit GIFs, videos (MP4, MOV, WebM), photos/images, GIPHY, Tenor, and Imgur links into official 512x512 WhatsApp stickers under 500 KB.
+## Main Tools & Dedicated Landing Pages
+- [TwitSticker Home (All-in-One Downloader & Sticker Maker)](https://gifsticker.site/)
+- [Twitter / X Video & GIF Downloader](https://gifsticker.site/twitter-video-downloader)
+- [All-in-One Social Media Video Downloader](https://gifsticker.site/social-media-video-downloader)
+- [TikTok Video & MP3 Downloader](https://gifsticker.site/tiktok-video-downloader)
+- [Instagram Reels & Video Downloader](https://gifsticker.site/instagram-video-downloader)
+- [Reddit Video Downloader with Sound](https://gifsticker.site/reddit-video-downloader)
+- [Twitter / X to WhatsApp Sticker Converter](https://gifsticker.site/twitter-to-whatsapp-sticker)
+- [GIF / GIPHY / Tenor to WhatsApp Sticker](https://gifsticker.site/gif-to-whatsapp-sticker)
+- [MP4 / MOV / WebM to WhatsApp Sticker](https://gifsticker.site/mp4-to-whatsapp-sticker)
+- [Reddit to WhatsApp Sticker](https://gifsticker.site/reddit-to-whatsapp-sticker)
+- [WhatsApp Animated Sticker Maker](https://gifsticker.site/whatsapp-animated-sticker-maker)
+- [WhatsApp Sticker 500 KB Compressor](https://gifsticker.site/whatsapp-sticker-500kb-compressor)
 
 ## Core Capabilities
-- **Multi-Platform Link Extraction**: Resolves Twitter/X, GIPHY, Tenor, Reddit, Imgur, Discord, Pinterest, and direct `.gif` / `.mp4` / `.webp` URLs without requiring any social media login.
-- **Local Video & GIF Uploads**: Convert local MP4, WebM, MOV, GIF, and WebP files up to 50 MB.
+- **Universal Social Media Downloader**: Download HD MP4 (1080p / 720p / 480p), original photos/GIFs, and MP3 audio from Twitter/X, TikTok, Instagram, Reddit (with audio merged via FFmpeg), YouTube, Facebook, Pinterest, Threads, Bluesky, Imgur, GIPHY, and Tenor with zero watermarks and no login required.
+- **1-Click Downloader to Sticker Studio**: Turn any downloaded social media clip directly into an animated WhatsApp sticker.
+- **Local Video & GIF Uploads**: Convert local MP4, WebM, MOV, GIF, and WebP files up to 200 MB.
 - **Strict WhatsApp Spec Compliance**: Exact 512x512 pixel resolution, alpha transparency padding or square crop, adaptive multi-pass libwebp compression strictly under 500 KB, infinite looping.
 - **Embedded WhatsApp EXIF Metadata**: Injects valid WhatsApp sticker pack ID, pack name, publisher author, and emoji tags into the WebP container.
 - **Cross-Platform Export**: Drag-and-drop `.webp` for WhatsApp Web/Desktop, 1-tap mobile save + WhatsApp import, `.wastickers` pack download, and companion Android app.
-- **Free & Pro Tiers**: Free daily conversions with zero watermarks; optional TwitSticker Pro unlocks unlimited daily stickers, priority queue, 6s / 20 FPS clips, meme text captions, white outline/rounded/circle borders, reverse/boomerang loops, custom EXIF branding, and an ad-free studio.
-
-## Technical Specifications for WhatsApp Animated Stickers
-- Resolution: Exactly 512x512 pixels
-- Format: Animated WebP (`image/webp`) with alpha transparency
-- Max File Size: Strictly under 500 KB (including EXIF metadata)
-- Frame Rate: 10–14 FPS (Free), up to 20 FPS (Pro)
-- Recommended Duration: 2.0–3.5 seconds (up to 6.0s on Pro; WhatsApp max 10s)
 
 ## Additional Resources
 - [Privacy Policy](https://gifsticker.site/privacy.html)

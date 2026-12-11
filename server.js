@@ -33,7 +33,7 @@ const https = require('https');
   }
 })();
 
-const { resolveMedia } = require('./services/twitterResolver');
+const { resolveMedia, extractDownloadOptions, downloadWithYtDlp } = require('./services/twitterResolver');
 const { convertToSticker, MAX_WHATSAPP_SIZE } = require('./services/converter');
 const { SEO_SLUGS, renderSeoPage, renderSharedStickerPage } = require('./services/seoPages');
 const {
@@ -554,6 +554,206 @@ app.get('/api/proxy-media', (req, res) => {
   }
 
   makeProxyRequest('default');
+});
+
+// Helper: basic SSRF guard for user-supplied media URLs
+function isBlockedHost(hostname) {
+  const h = (hostname || '').toLowerCase();
+  if (!h || h === 'localhost' || h === '0.0.0.0' || h === '::1' || h === '[::1]') return true;
+  if (h.startsWith('127.') || h.startsWith('10.') || h.startsWith('192.168.') || h.startsWith('169.254.')) return true;
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(h)) return true;
+  if (h.endsWith('.local') || h.endsWith('.internal')) return true;
+  return false;
+}
+
+function sanitizeDownloadFilename(name, ext) {
+  const cleanExt = (ext || 'mp4').toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp4';
+  const base = (name || 'twitsticker-media')
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/[^a-zA-Z0-9_\- ]+/g, '')
+    .trim()
+    .replace(/\s+/g, '_')
+    .slice(0, 60) || 'twitsticker-media';
+  return `${base}.${cleanExt}`;
+}
+
+// 1.2 Inspect Social Media URL for Downloadable Formats (Twitter/X, TikTok, Instagram, Reddit, YouTube, Pinterest, Facebook, etc.)
+app.post('/api/media/inspect', rateLimit({ windowMs: 60 * 1000, max: 30, proMax: 120, message: 'Too many media lookup requests. Please wait a moment.' }), async (req, res) => {
+  try {
+    const { url } = req.body;
+    if (!url || typeof url !== 'string') {
+      return res.status(400).json({ error: 'Please paste a valid social media link' });
+    }
+    const result = await extractDownloadOptions(url);
+    res.json(result);
+  } catch (err) {
+    console.error('[Media Inspect] Error:', err.message);
+    res.status(400).json({ error: err.message || 'Could not find downloadable media at this link' });
+  }
+});
+
+// 1.3 Stream / Download Social Media File with Attachment Headers (supports direct streams + yt-dlp merged HD / MP3 audio)
+app.get('/api/media/download', rateLimit({ windowMs: 60 * 1000, max: 20, proMax: 100, message: 'Too many downloads. Please wait a moment.' }), async (req, res) => {
+  const directUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+  const sourceUrl = typeof req.query.sourceUrl === 'string' ? req.query.sourceUrl.trim() : '';
+  const formatId = typeof req.query.formatId === 'string' ? req.query.formatId.trim() : '';
+  const mode = req.query.mode === 'audio' ? 'audio' : 'video';
+  const needsMerge = req.query.needsMerge === '1' || mode === 'audio';
+  const requestedExt = typeof req.query.ext === 'string' ? req.query.ext.trim() : (mode === 'audio' ? 'mp3' : 'mp4');
+  const filename = sanitizeDownloadFilename(typeof req.query.filename === 'string' ? req.query.filename : 'twitsticker-media', requestedExt);
+
+  // Path A: yt-dlp merge (adaptive HD video+audio or MP3 audio extraction)
+  if (needsMerge && sourceUrl) {
+    let parsedSource;
+    try {
+      parsedSource = new URL(sourceUrl);
+    } catch (e) {
+      return res.status(400).json({ error: 'Invalid sourceUrl' });
+    }
+    if ((parsedSource.protocol !== 'http:' && parsedSource.protocol !== 'https:') || isBlockedHost(parsedSource.hostname)) {
+      return res.status(400).json({ error: 'Blocked or invalid source URL' });
+    }
+
+    const tempBase = `dl-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+    const ext = mode === 'audio' ? 'mp3' : 'mp4';
+    const expectedPath = path.join(UPLOADS_DIR, `${tempBase}.${ext}`);
+    const templatePath = path.join(UPLOADS_DIR, `${tempBase}.%(ext)s`);
+
+    try {
+      await downloadWithYtDlp(sourceUrl, templatePath, { formatId, mode });
+      let finalPath = expectedPath;
+      if (!fs.existsSync(finalPath)) {
+        const match = fs.readdirSync(UPLOADS_DIR).find(f => f.startsWith(tempBase + '.'));
+        if (match) finalPath = path.join(UPLOADS_DIR, match);
+      }
+      if (!fs.existsSync(finalPath)) {
+        return res.status(500).json({ error: 'Downloaded media file was not generated' });
+      }
+
+      const stat = fs.statSync(finalPath);
+      const finalExt = path.extname(finalPath).replace('.', '') || ext;
+      const finalFilename = sanitizeDownloadFilename(typeof req.query.filename === 'string' ? req.query.filename : 'twitsticker-media', finalExt);
+      const contentType = finalExt === 'mp3' ? 'audio/mpeg' : (finalExt === 'webm' ? 'video/webm' : 'video/mp4');
+
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Length', stat.size);
+      res.setHeader('Content-Disposition', `attachment; filename="${finalFilename}"`);
+      res.setHeader('Cache-Control', 'no-store');
+
+      const stream = fs.createReadStream(finalPath);
+      const cleanup = () => {
+        try { if (fs.existsSync(finalPath)) fs.unlinkSync(finalPath); } catch (e) {}
+      };
+      stream.on('close', cleanup);
+      stream.on('error', () => {
+        cleanup();
+        if (!res.headersSent) res.status(500).end();
+      });
+      res.on('close', cleanup);
+      stream.pipe(res);
+      return;
+    } catch (err) {
+      try {
+        fs.readdirSync(UPLOADS_DIR)
+          .filter(f => f.startsWith(tempBase + '.'))
+          .forEach(f => { try { fs.unlinkSync(path.join(UPLOADS_DIR, f)); } catch (e) {} });
+      } catch (e) {}
+      console.error('[Media Download] yt-dlp error:', err.message);
+      return res.status(500).json({ error: err.message || 'Failed to prepare media download' });
+    }
+  }
+
+  // Path B: Direct progressive stream proxy with attachment headers
+  if (!directUrl) {
+    return res.status(400).json({ error: 'Missing url parameter' });
+  }
+
+  function streamDirect(targetUrl, hops = 0, attemptMode = 'default') {
+    if (hops > 5) {
+      if (!res.headersSent) res.status(502).send('Too many redirects');
+      return;
+    }
+
+    let parsed;
+    try {
+      parsed = new URL(targetUrl);
+    } catch (e) {
+      if (!res.headersSent) res.status(400).send('Invalid url');
+      return;
+    }
+
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || isBlockedHost(parsed.hostname)) {
+      if (!res.headersSent) res.status(400).send('Invalid or blocked URL');
+      return;
+    }
+
+    const client = parsed.protocol === 'https:' ? https : http;
+    const isTwitterCdn = parsed.hostname.includes('twimg.com') || parsed.hostname.includes('twitter.com') || parsed.hostname.includes('x.com');
+    const headers = {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+      'Accept': '*/*'
+    };
+    if (attemptMode === 'default' && isTwitterCdn) {
+      headers['Referer'] = 'https://twitter.com/';
+    } else if (attemptMode === 'alternate') {
+      headers['Referer'] = `${parsed.origin}/`;
+    }
+
+    const proxyReq = client.request(targetUrl, { method: 'GET', headers }, proxyRes => {
+      if (proxyRes.statusCode >= 300 && proxyRes.statusCode < 400 && proxyRes.headers.location) {
+        proxyRes.resume();
+        const nextUrl = proxyRes.headers.location.startsWith('http')
+          ? proxyRes.headers.location
+          : new URL(proxyRes.headers.location, targetUrl).toString();
+        return streamDirect(nextUrl, hops + 1, attemptMode);
+      }
+
+      if (proxyRes.statusCode === 403 && attemptMode === 'default') {
+        proxyRes.resume();
+        return streamDirect(targetUrl, hops, 'alternate');
+      }
+
+      if (proxyRes.statusCode >= 400) {
+        proxyRes.resume();
+        if (!res.headersSent) res.status(proxyRes.statusCode).send('Upstream media server rejected the download');
+        return;
+      }
+
+      const fallbackType = requestedExt === 'gif'
+        ? 'image/gif'
+        : (requestedExt === 'jpg' || requestedExt === 'jpeg'
+          ? 'image/jpeg'
+          : (requestedExt === 'png'
+            ? 'image/png'
+            : (requestedExt === 'webp' ? 'image/webp' : 'video/mp4')));
+
+      const responseHeaders = {
+        'Content-Type': proxyRes.headers['content-type'] || fallbackType,
+        'Content-Disposition': `attachment; filename="${filename}"`,
+        'Cache-Control': 'no-store'
+      };
+      if (proxyRes.headers['content-length']) {
+        responseHeaders['Content-Length'] = proxyRes.headers['content-length'];
+      }
+
+      res.writeHead(200, responseHeaders);
+      proxyRes.pipe(res);
+    });
+
+    proxyReq.on('error', err => {
+      if (err.code === 'ECONNRESET' || err.code === 'EPIPE') return;
+      console.warn('[Media Download] Stream error:', err.message);
+      if (!res.headersSent) res.status(502).send('Failed to download media');
+    });
+
+    req.on('close', () => {
+      try { proxyReq.destroy(); } catch (e) {}
+    });
+
+    proxyReq.end();
+  }
+
+  streamDirect(directUrl);
 });
 
 // 2. Convert to WhatsApp sticker

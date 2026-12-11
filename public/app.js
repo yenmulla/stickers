@@ -89,11 +89,27 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // DOM Elements
   const tabLinkBtn = document.getElementById('tabLinkBtn');
+  const tabDownloadBtn = document.getElementById('tabDownloadBtn');
   const tabUploadBtn = document.getElementById('tabUploadBtn');
   const tabPresetBtn = document.getElementById('tabPresetBtn');
   const tabLinkContent = document.getElementById('tabLinkContent');
+  const tabDownloadContent = document.getElementById('tabDownloadContent');
   const tabUploadContent = document.getElementById('tabUploadContent');
   const tabPresetContent = document.getElementById('tabPresetContent');
+
+  const downloadMediaForm = document.getElementById('downloadMediaForm');
+  const downloadUrlInput = document.getElementById('downloadUrlInput');
+  const downloadPasteBtn = document.getElementById('downloadPasteBtn');
+  const downloadFetchBtn = document.getElementById('downloadFetchBtn');
+  const downloadResultCard = document.getElementById('downloadResultCard');
+  const downloadThumbImg = document.getElementById('downloadThumbImg');
+  const downloadThumbPlaceholder = document.getElementById('downloadThumbPlaceholder');
+  const downloadPlatformBadge = document.getElementById('downloadPlatformBadge');
+  const downloadTitle = document.getElementById('downloadTitle');
+  const downloadMeta = document.getElementById('downloadMeta');
+  const downloadToStickerBtn = document.getElementById('downloadToStickerBtn');
+  const downloadFormatsList = document.getElementById('downloadFormatsList');
+  const studioDownloadOriginalBtn = document.getElementById('studioDownloadOriginalBtn');
 
   const urlForm = document.getElementById('urlForm');
   const tweetUrlInput = document.getElementById('tweetUrlInput');
@@ -400,12 +416,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // ================= TAB MANAGEMENT =================
   function switchTab(activeTab) {
-    [tabLinkBtn, tabUploadBtn, tabPresetBtn].forEach(btn => {
-      btn.classList.remove('bg-slate-800', 'text-[#25D366]');
+    [tabLinkBtn, tabDownloadBtn, tabUploadBtn, tabPresetBtn].forEach(btn => {
+      if (!btn) return;
+      btn.classList.remove('bg-slate-800', 'text-[#25D366]', 'text-sky-400');
       btn.classList.add('text-slate-400');
     });
 
     tabLinkContent.classList.add('hidden');
+    if (tabDownloadContent) tabDownloadContent.classList.add('hidden');
     tabUploadContent.classList.add('hidden');
     tabPresetContent.classList.add('hidden');
 
@@ -413,6 +431,10 @@ document.addEventListener('DOMContentLoaded', () => {
       tabLinkBtn.classList.add('bg-slate-800', 'text-[#25D366]');
       tabLinkBtn.classList.remove('text-slate-400');
       tabLinkContent.classList.remove('hidden');
+    } else if (activeTab === 'download' && tabDownloadBtn && tabDownloadContent) {
+      tabDownloadBtn.classList.add('bg-slate-800', 'text-sky-400');
+      tabDownloadBtn.classList.remove('text-slate-400');
+      tabDownloadContent.classList.remove('hidden');
     } else if (activeTab === 'upload') {
       tabUploadBtn.classList.add('bg-slate-800', 'text-[#25D366]');
       tabUploadBtn.classList.remove('text-slate-400');
@@ -426,9 +448,207 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   tabLinkBtn.addEventListener('click', () => switchTab('link'));
+  if (tabDownloadBtn) tabDownloadBtn.addEventListener('click', () => switchTab('download'));
   tabUploadBtn.addEventListener('click', () => switchTab('upload'));
   tabPresetBtn.addEventListener('click', () => switchTab('preset'));
   quickTryBtn.addEventListener('click', () => switchTab('preset'));
+
+  // Auto-select Download Media tab when landing on a *-downloader SEO route or ?tab=download
+  if (
+    tabDownloadBtn &&
+    (window.location.pathname.toLowerCase().includes('downloader') ||
+      new URLSearchParams(window.location.search).get('tab') === 'download')
+  ) {
+    switchTab('download');
+  }
+
+  // ================= SOCIAL MEDIA DOWNLOADER =================
+  let lastInspectedDownload = null;
+
+  function formatBytesCompact(bytes) {
+    if (!bytes || !Number.isFinite(bytes)) return '';
+    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+    return `${bytes} B`;
+  }
+
+  function formatDurationCompact(sec) {
+    if (!sec || !Number.isFinite(sec)) return '';
+    const total = Math.round(sec);
+    const m = Math.floor(total / 60);
+    const s = total % 60;
+    return `${m}:${String(s).padStart(2, '0')}`;
+  }
+
+  if (downloadPasteBtn && downloadUrlInput) {
+    downloadPasteBtn.addEventListener('click', async () => {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (text) {
+          downloadUrlInput.value = text.trim();
+          downloadUrlInput.focus();
+        }
+      } catch (err) {
+        downloadUrlInput.focus();
+      }
+    });
+  }
+
+  if (downloadToStickerBtn) {
+    downloadToStickerBtn.addEventListener('click', () => {
+      if (!lastInspectedDownload || !lastInspectedDownload.bestUrl) return;
+      state.currentSourceType = 'url';
+      state.videoUrl = lastInspectedDownload.bestUrl;
+      state.localFile = null;
+      state.mediaMetadata = {
+        videoUrl: lastInspectedDownload.bestUrl,
+        title: lastInspectedDownload.title,
+        author: lastInspectedDownload.author,
+        mediaType: lastInspectedDownload.mediaType,
+        source: lastInspectedDownload.source
+      };
+      loadMediaIntoStudio(
+        lastInspectedDownload.bestUrl,
+        lastInspectedDownload.title,
+        lastInspectedDownload.author,
+        lastInspectedDownload.mediaType
+      );
+    });
+  }
+
+  if (downloadMediaForm && downloadUrlInput && downloadFetchBtn) {
+    downloadMediaForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      hideError();
+      const url = downloadUrlInput.value.trim();
+      if (!url) return;
+
+      downloadFetchBtn.disabled = true;
+      downloadFetchBtn.innerHTML = `
+        <div class="w-4 h-4 border-2 border-slate-950 border-t-transparent rounded-full animate-spin"></div>
+        <span>Fetching...</span>
+      `;
+      if (downloadResultCard) downloadResultCard.classList.add('hidden');
+
+      trackEvent('media_download_inspect', { status: 'start' });
+
+      try {
+        const authHeaders = window.TwitPro ? await window.TwitPro.getAuthHeaders() : {};
+        const res = await fetch('/api/media/inspect', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders },
+          body: JSON.stringify({ url })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Could not extract downloadable media from this link');
+        }
+
+        lastInspectedDownload = data;
+        trackEvent('media_download_inspect', { status: 'success', platform: data.platform || 'unknown' });
+
+        if (downloadPlatformBadge) downloadPlatformBadge.textContent = data.platform || 'Social Media';
+        if (downloadTitle) downloadTitle.textContent = data.title || 'Media Ready to Download';
+
+        const durStr = formatDurationCompact(data.duration);
+        if (downloadMeta) {
+          downloadMeta.textContent = [data.author || data.platform, durStr ? `Duration: ${durStr}` : '']
+            .filter(Boolean)
+            .join(' • ');
+        }
+
+        if (downloadThumbImg && downloadThumbPlaceholder) {
+          if (data.thumbnail) {
+            const thumbSrc = (data.thumbnail.startsWith('http://') || data.thumbnail.startsWith('https://'))
+              ? `/api/proxy-media?url=${encodeURIComponent(data.thumbnail)}`
+              : data.thumbnail;
+            downloadThumbImg.src = thumbSrc;
+            downloadThumbImg.classList.remove('hidden');
+            downloadThumbPlaceholder.classList.add('hidden');
+            downloadThumbImg.onerror = () => {
+              downloadThumbImg.classList.add('hidden');
+              downloadThumbPlaceholder.classList.remove('hidden');
+            };
+          } else {
+            downloadThumbImg.classList.add('hidden');
+            downloadThumbPlaceholder.classList.remove('hidden');
+          }
+        }
+
+        if (downloadToStickerBtn) {
+          if (data.bestUrl) {
+            downloadToStickerBtn.classList.remove('hidden');
+          } else {
+            downloadToStickerBtn.classList.add('hidden');
+          }
+        }
+
+        if (downloadFormatsList) {
+          downloadFormatsList.innerHTML = '';
+          const formats = Array.isArray(data.formats) ? data.formats : [];
+          formats.forEach((fmt, idx) => {
+            const params = new URLSearchParams();
+            if (fmt.url) params.set('url', fmt.url);
+            if (data.sourceUrl) params.set('sourceUrl', data.sourceUrl);
+            if (fmt.formatId) params.set('formatId', fmt.formatId);
+            if (fmt.needsMerge) params.set('needsMerge', '1');
+            if (fmt.mode) params.set('mode', fmt.mode);
+            params.set('ext', fmt.ext || 'mp4');
+            params.set('filename', (data.title || data.platform || 'twitsticker-media').slice(0, 60));
+
+            const downloadHref = `/api/media/download?${params.toString()}`;
+            const sizeText = formatBytesCompact(fmt.filesize);
+            const isAudio = fmt.type === 'audio';
+            const isImage = fmt.type === 'image';
+            const isBest = idx === 0 && !isAudio;
+
+            const a = document.createElement('a');
+            a.href = downloadHref;
+            a.download = '';
+            a.className = isBest
+              ? 'flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-semibold text-xs transition shadow-md shadow-sky-400/15'
+              : 'flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-slate-100 font-medium text-xs transition';
+
+            const iconName = isAudio ? 'music' : (isImage ? 'image' : 'download');
+            const badgeClass = isBest
+              ? 'px-1.5 py-0.5 rounded bg-slate-950/15 text-slate-950 font-bold uppercase text-[10px]'
+              : 'px-1.5 py-0.5 rounded bg-slate-800 text-sky-300 font-semibold uppercase text-[10px] border border-slate-700';
+
+            a.innerHTML = `
+              <span class="flex items-center gap-2 min-w-0">
+                <i data-lucide="${iconName}" class="w-4 h-4 shrink-0"></i>
+                <span class="truncate">${fmt.label || 'Download'}</span>
+                ${sizeText ? `<span class="opacity-70 text-[10px] shrink-0">(${sizeText})</span>` : ''}
+              </span>
+              <span class="${badgeClass}">${(fmt.ext || 'mp4').toUpperCase()}</span>
+            `;
+
+            a.addEventListener('click', () => {
+              trackEvent('media_download_click', { platform: data.platform || 'unknown', ext: fmt.ext || 'mp4' });
+              if (fmt.needsMerge) {
+                showToast('Preparing HD/audio file on server... download will start shortly.');
+              }
+            });
+
+            downloadFormatsList.appendChild(a);
+          });
+        }
+
+        if (downloadResultCard) downloadResultCard.classList.remove('hidden');
+        if (window.lucide) lucide.createIcons();
+      } catch (err) {
+        trackEvent('media_download_inspect', { status: 'error', error_message: err.message });
+        showError('Media Download Error', err.message);
+      } finally {
+        downloadFetchBtn.disabled = false;
+        downloadFetchBtn.innerHTML = `
+          <i data-lucide="search" class="w-4 h-4"></i>
+          <span>Get Downloads</span>
+        `;
+        if (window.lucide) lucide.createIcons();
+      }
+    });
+  }
 
   // Paste from clipboard helper
   pasteBtn.addEventListener('click', async () => {
@@ -631,6 +851,23 @@ document.addEventListener('DOMContentLoaded', () => {
     // Route external HTTP/HTTPS media through proxy to bypass CDN 403 hotlink blocks
     const isRemoteHttp = url.startsWith('http://') || url.startsWith('https://');
     const streamUrl = isRemoteHttp ? `/api/proxy-media?url=${encodeURIComponent(url)}` : url;
+
+    // Show "Download Video / Original" button in Studio header for remote links
+    if (studioDownloadOriginalBtn) {
+      if (isRemoteHttp) {
+        const extMatch = url.match(/\.(mp4|gif|webm|mov|webp|png|jpe?g)(\?|$)/i);
+        const dlExt = extMatch ? extMatch[1].toLowerCase().replace('jpeg', 'jpg') : (isGifOrImg ? 'gif' : 'mp4');
+        const dlParams = new URLSearchParams({
+          url,
+          ext: dlExt,
+          filename: (title || 'twitsticker-media').slice(0, 60)
+        });
+        studioDownloadOriginalBtn.href = `/api/media/download?${dlParams.toString()}`;
+        studioDownloadOriginalBtn.classList.remove('hidden');
+      } else {
+        studioDownloadOriginalBtn.classList.add('hidden');
+      }
+    }
 
     function showAsGifImage(imgSrc) {
       sourceVideoDirect.classList.add('hidden');
@@ -2031,6 +2268,24 @@ document.addEventListener('DOMContentLoaded', () => {
       tweetUrlInput.value = sharedUrl;
       if (tabLinkBtn) tabLinkBtn.click();
       if (fetchBtn) fetchBtn.click();
+    }
+  };
+
+  // Handle Shared Image/GIF/Video from Android Gallery / Photos via ACTION_SEND
+  window.handleSharedMedia = async function(mediaUrl, fileName, mimeType) {
+    if (!mediaUrl) return;
+    try {
+      const res = await fetch(mediaUrl);
+      if (!res.ok) throw new Error('Could not read shared media');
+      const blob = await res.blob();
+      const file = new File([blob], fileName || 'shared_media', {
+        type: mimeType || blob.type || 'application/octet-stream'
+      });
+      if (tabUploadBtn) tabUploadBtn.click();
+      handleFileSelected(file);
+    } catch (e) {
+      console.error('Failed to handle shared media from Android:', e);
+      showError('Share Failed', 'Could not load the shared media file. Try uploading it manually.');
     }
   };
 
