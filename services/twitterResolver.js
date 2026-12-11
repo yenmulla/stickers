@@ -1,6 +1,47 @@
 const { spawn } = require('child_process');
 const https = require('https');
 const http = require('http');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+let cachedCookiesPath = null;
+function getYtDlpCookiesPath() {
+  if (cachedCookiesPath && fs.existsSync(cachedCookiesPath)) return cachedCookiesPath;
+  const b64 = (process.env.YTDLP_COOKIES_B64 || '').trim();
+  if (!b64) return null;
+  try {
+    const outPath = path.join(os.tmpdir(), 'twitsticker-ytdlp-cookies.txt');
+    fs.writeFileSync(outPath, Buffer.from(b64, 'base64').toString('utf8'), 'utf8');
+    cachedCookiesPath = outPath;
+    return outPath;
+  } catch (e) {
+    console.warn('[yt-dlp] Failed to decode YTDLP_COOKIES_B64:', e.message);
+    return null;
+  }
+}
+
+function isYouTubeUrl(url) {
+  return /(?:youtube\.com|youtu\.be)/i.test(url || '');
+}
+
+function buildYtDlpBaseArgs(url) {
+  const args = [
+    '-m', 'yt_dlp',
+    '--no-warnings',
+    '--no-check-certificates',
+    '--no-playlist',
+    '--socket-timeout', '15'
+  ];
+  if (isYouTubeUrl(url)) {
+    args.push('--extractor-args', 'youtube:player_client=android_vr,ios,web;skip=translated_subs');
+  }
+  const cookiesPath = getYtDlpCookiesPath();
+  if (cookiesPath) {
+    args.push('--cookies', cookiesPath);
+  }
+  return args;
+}
 
 // In-memory extraction cache to eliminate redundant yt-dlp & network calls during traffic spikes
 const extractionCache = new Map();
@@ -46,10 +87,10 @@ setInterval(() => {
 /**
  * Executes yt-dlp to inspect and extract video/GIF information from 1000+ supported sites
  */
-function extractWithYtDlp(url) {
+function extractWithYtDlp(url, { timeoutMs = 45000 } = {}) {
   return new Promise((resolve, reject) => {
     const python = process.platform === 'win32' ? 'python' : (process.env.PYTHON_BIN || 'python3');
-    const args = ['-m', 'yt_dlp', '--dump-json', '--no-warnings', '--no-check-certificates', '--no-playlist', url];
+    const args = [...buildYtDlpBaseArgs(url), '--dump-json', url];
 
     let stdout = '';
     let stderr = '';
@@ -61,9 +102,9 @@ function extractWithYtDlp(url) {
       if (!settled) {
         settled = true;
         try { proc.kill('SIGKILL'); } catch (e) {}
-        reject(new Error('yt-dlp extraction timed out'));
+        reject(new Error('Media extraction timed out — the video server took too long to respond'));
       }
-    }, 15000);
+    }, timeoutMs);
 
     proc.stdout.on('data', chunk => stdout += chunk);
     proc.stderr.on('data', chunk => stderr += chunk);
@@ -1210,10 +1251,11 @@ async function extractDownloadOptions(inputUrl) {
   }
 
   // 2. Universal yt-dlp extraction (TikTok, Instagram, Reddit, YouTube, Pinterest, Facebook, Twitch, Vimeo, etc.)
+  let lastYtDlpError = null;
   const isDirectMediaExt = /\.(mp4|gif|webm|mov|m4v|webp|apng|png|jpe?g)(\?.*)?$/i.test(parsedUrl.pathname);
   if (!isDirectMediaExt && !host.includes('giphy.com') && !host.includes('tenor.com')) {
     try {
-      const info = await extractWithYtDlp(url);
+      const info = await extractWithYtDlp(url, { timeoutMs: 45000 });
       const formats = buildDownloadFormatsFromYtDlp(info, url);
       if (formats.length > 0) {
         const bestVideo = formats.find(f => f.url && !f.needsMerge) || formats.find(f => f.url) || formats[0];
@@ -1232,12 +1274,34 @@ async function extractDownloadOptions(inputUrl) {
         });
       }
     } catch (ytErr) {
+      lastYtDlpError = ytErr;
       console.warn('[Download] yt-dlp universal extraction notice:', ytErr.message);
     }
   }
 
+  // If this was a YouTube link and yt-dlp failed, return a clear YouTube-specific error instead of scraping og:image
+  if (isYouTubeUrl(url) && lastYtDlpError) {
+    const rawMsg = lastYtDlpError.message || '';
+    if (/Sign in to confirm|not a bot/i.test(rawMsg)) {
+      throw new Error('YouTube temporarily rate-limited this server IP with a bot check. Try again in a moment, or try a Twitter/X, TikTok, Instagram, or Reddit link.');
+    }
+    if (/Private video|Video unavailable|age-restricted/i.test(rawMsg)) {
+      throw new Error('This YouTube video is private, age-restricted, or unavailable.');
+    }
+    throw new Error(`Could not extract this YouTube video: ${rawMsg.split('\n')[0]}`);
+  }
+
   // 3. Fallback to standard resolveMedia (handles GIPHY, Tenor, Imgur, direct links, OpenGraph pages, VxTwitter)
-  const resolved = await resolveMedia(url);
+  let resolved;
+  try {
+    resolved = await resolveMedia(url);
+  } catch (fallbackErr) {
+    if (lastYtDlpError) {
+      const rawMsg = (lastYtDlpError.message || '').split('\n')[0];
+      throw new Error(rawMsg || fallbackErr.message);
+    }
+    throw fallbackErr;
+  }
   const extMatch = (resolved.videoUrl || '').match(/\.(mp4|gif|webm|mov|webp|png|jpe?g)(\?|$)/i);
   const ext = extMatch ? extMatch[1].toLowerCase().replace('jpeg', 'jpg') : (resolved.mediaType === 'gif' ? 'gif' : 'mp4');
   const isImage = ['png', 'jpg', 'webp'].includes(ext);
@@ -1277,10 +1341,7 @@ function downloadWithYtDlp(sourceUrl, outputPath, { formatId, mode } = {}) {
     const python = process.platform === 'win32' ? 'python' : (process.env.PYTHON_BIN || 'python3');
     const ffmpegPath = process.env.FFMPEG_PATH || require('ffmpeg-static');
     const args = [
-      '-m', 'yt_dlp',
-      '--no-warnings',
-      '--no-check-certificates',
-      '--no-playlist',
+      ...buildYtDlpBaseArgs(sourceUrl),
       '--max-filesize', '150M'
     ];
 
