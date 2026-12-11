@@ -18,8 +18,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Install yt-dlp for reliable Twitter/X media extraction
-RUN pip3 install --no-cache-dir --break-system-packages yt-dlp
+# Install latest yt-dlp[default] (includes EJS challenge solver for YouTube & 1000+ social sites)
+ARG YTDLP_CACHE_BUST=2026-12-11
+RUN pip3 install --no-cache-dir --break-system-packages --upgrade "yt-dlp[default]"
 
 # Create app directory
 WORKDIR /app

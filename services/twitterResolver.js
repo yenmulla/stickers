@@ -25,7 +25,7 @@ function isYouTubeUrl(url) {
   return /(?:youtube\.com|youtu\.be)/i.test(url || '');
 }
 
-function buildYtDlpBaseArgs(url) {
+function buildYtDlpBaseArgs(url, { youtubeClientOverride } = {}) {
   const args = [
     '-m', 'yt_dlp',
     '--no-warnings',
@@ -34,7 +34,12 @@ function buildYtDlpBaseArgs(url) {
     '--socket-timeout', '15'
   ];
   if (isYouTubeUrl(url)) {
-    args.push('--extractor-args', 'youtube:player_client=android_vr,ios,web;skip=translated_subs');
+    args.push('--js-runtimes', 'node');
+    if (youtubeClientOverride) {
+      args.push('--extractor-args', `youtube:player_client=${youtubeClientOverride};skip=translated_subs`);
+    } else {
+      args.push('--extractor-args', 'youtube:skip=translated_subs');
+    }
   }
   const cookiesPath = getYtDlpCookiesPath();
   if (cookiesPath) {
@@ -87,10 +92,10 @@ setInterval(() => {
 /**
  * Executes yt-dlp to inspect and extract video/GIF information from 1000+ supported sites
  */
-function extractWithYtDlp(url, { timeoutMs = 45000 } = {}) {
+function extractWithYtDlp(url, { timeoutMs = 45000, youtubeClientOverride = null } = {}) {
   return new Promise((resolve, reject) => {
     const python = process.platform === 'win32' ? 'python' : (process.env.PYTHON_BIN || 'python3');
-    const args = [...buildYtDlpBaseArgs(url), '--dump-json', url];
+    const args = [...buildYtDlpBaseArgs(url, { youtubeClientOverride }), '--dump-json', url];
 
     let stdout = '';
     let stderr = '';
@@ -1255,7 +1260,17 @@ async function extractDownloadOptions(inputUrl) {
   const isDirectMediaExt = /\.(mp4|gif|webm|mov|m4v|webp|apng|png|jpe?g)(\?.*)?$/i.test(parsedUrl.pathname);
   if (!isDirectMediaExt && !host.includes('giphy.com') && !host.includes('tenor.com')) {
     try {
-      const info = await extractWithYtDlp(url, { timeoutMs: 45000 });
+      let info;
+      try {
+        info = await extractWithYtDlp(url, { timeoutMs: 45000 });
+      } catch (firstErr) {
+        if (isYouTubeUrl(url)) {
+          console.warn('[Download] YouTube default client failed, retrying with fallback clients:', firstErr.message);
+          info = await extractWithYtDlp(url, { timeoutMs: 45000, youtubeClientOverride: 'tv,mweb,android_vr' });
+        } else {
+          throw firstErr;
+        }
+      }
       const formats = buildDownloadFormatsFromYtDlp(info, url);
       if (formats.length > 0) {
         const bestVideo = formats.find(f => f.url && !f.needsMerge) || formats.find(f => f.url) || formats[0];
