@@ -8,6 +8,8 @@ const { injectWhatsAppMetadata } = require('./exif');
 
 const MAX_WHATSAPP_SIZE = 500 * 1024; // 500 KB in bytes
 const TARGET_SAFE_SIZE = 485 * 1024;  // Target below 485 KB to leave room for EXIF
+const MAX_WHATSAPP_SOUND_SIZE = 1024 * 1024; // 1 MB max for WhatsApp sticker sounds
+const MAX_WHATSAPP_SOUND_DURATION = 10; // 10 seconds max for WhatsApp sticker sounds
 
 /**
  * Resolves optimal ffmpeg binary path for the environment
@@ -312,6 +314,126 @@ function escapeDrawtext(raw) {
 }
 
 /**
+ * Checks whether a local media file contains at least one audio stream via FFmpeg probe.
+ */
+function probeHasAudioStream(filePath) {
+  return new Promise((resolve) => {
+    if (!filePath || !fs.existsSync(filePath)) return resolve(false);
+    let stderr = '';
+    const proc = spawn(getFfmpegPath(), ['-i', filePath]);
+    let settled = false;
+    const finish = (hasAudio) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(hasAudio);
+    };
+    const timer = setTimeout(() => {
+      try { proc.kill('SIGKILL'); } catch (e) {}
+      finish(false);
+    }, 8000);
+    proc.stderr.on('data', chunk => {
+      if (stderr.length < 16384) stderr += chunk.toString();
+    });
+    proc.on('close', () => {
+      finish(/Stream\s+#\d+:\d+.*:\s*Audio:/i.test(stderr));
+    });
+    proc.on('error', () => finish(false));
+  });
+}
+
+/**
+ * Builds FFmpeg audio filter arguments matching sticker speed and loop mode, capped at 10s.
+ */
+function buildAudioFilterArgs(speed = 1.0, loopMode = 'normal') {
+  const filters = [];
+  if (speed && Math.abs(speed - 1.0) > 0.01) {
+    const safeSpeed = Math.min(2.0, Math.max(0.5, Number(speed) || 1.0));
+    filters.push(`atempo=${safeSpeed.toFixed(3)}`);
+  }
+
+  if (loopMode === 'reverse') {
+    filters.push('areverse');
+    filters.push(`atrim=0:${MAX_WHATSAPP_SOUND_DURATION}`);
+    return ['-af', filters.join(',')];
+  }
+
+  if (loopMode === 'boomerang') {
+    const prefix = filters.length ? `${filters.join(',')},` : '';
+    const complex = `[0:a]${prefix}asplit=2[af][ar];[ar]areverse[ar2];[af][ar2]concat=n=2:v=0:a=1,atrim=0:${MAX_WHATSAPP_SOUND_DURATION}[aout]`;
+    return ['-filter_complex', complex, '-map', '[aout]'];
+  }
+
+  filters.push(`atrim=0:${MAX_WHATSAPP_SOUND_DURATION}`);
+  return ['-af', filters.join(',')];
+}
+
+/**
+ * Extracts and encodes a WhatsApp-compliant Opus (.opus) audio clip for a sticker.
+ */
+async function extractStickerSound({
+  audioInputPath,
+  soundOutputPath,
+  startTime = 0,
+  duration = 3.5,
+  speed = 1.0,
+  loopMode = 'normal'
+}) {
+  const hasAudio = await probeHasAudioStream(audioInputPath);
+  if (!hasAudio) {
+    return { hasSound: false, reason: 'No audio track found in source media' };
+  }
+
+  const clipDur = Math.min(Math.max(0.5, Number(duration) || 3.5), MAX_WHATSAPP_SOUND_DURATION);
+  const filterArgs = buildAudioFilterArgs(speed, loopMode);
+  const preSeek = startTime > 0 ? ['-ss', String(startTime)] : [];
+  const tmpSoundOut = soundOutputPath.replace(/\.opus$/i, '-tmp.opus');
+
+  for (const bitrate of ['32k', '16k']) {
+    const args = [
+      '-y',
+      ...preSeek,
+      '-t', String(clipDur),
+      '-i', audioInputPath,
+      ...filterArgs,
+      '-t', String(MAX_WHATSAPP_SOUND_DURATION),
+      '-vn',
+      '-c:a', 'libopus',
+      '-b:a', bitrate,
+      '-ac', '1',
+      '-ar', '48000',
+      '-threads', '1',
+      tmpSoundOut
+    ];
+
+    try {
+      await runFfmpeg(args, 20000);
+      if (fs.existsSync(tmpSoundOut)) {
+        const stat = fs.statSync(tmpSoundOut);
+        if (stat.size > 64 && stat.size <= MAX_WHATSAPP_SOUND_SIZE) {
+          fs.renameSync(tmpSoundOut, soundOutputPath);
+          return {
+            hasSound: true,
+            soundPath: soundOutputPath,
+            soundSizeBytes: stat.size,
+            soundSizeKb: +(stat.size / 1024).toFixed(1)
+          };
+        }
+      }
+    } catch (err) {
+      if (bitrate === '16k') {
+        try { if (fs.existsSync(tmpSoundOut)) fs.unlinkSync(tmpSoundOut); } catch (e) {}
+        console.warn('Sticker sound extraction warning:', err.message);
+        return { hasSound: false, reason: 'Could not extract compatible audio track' };
+      }
+    }
+  }
+
+  try { if (fs.existsSync(tmpSoundOut)) fs.unlinkSync(tmpSoundOut); } catch (e) {}
+  return { hasSound: false, reason: 'Extracted audio exceeded 1 MB WhatsApp limit' };
+}
+
+/**
  * Converts an input video, animated GIF, animated WebP, or image to a WhatsApp-compatible 512x512 animated WebP.
  * Automatically ensures size < 500 KB and limits memory usage to under 60 MB.
  */
@@ -329,6 +451,8 @@ async function convertToSticker({
   overlayText = '', // Optional meme caption text (Pro)
   textPosition = 'bottom', // 'top' | 'center' | 'bottom'
   textColor = 'white', // 'white' | 'yellow' | 'green' | 'pink'
+  includeSound = false, // Optional WhatsApp sticker sound (.opus) (Pro)
+  soundSource = null, // Optional local audio file path overriding source video audio (Pro)
   isPro = false,
   metadata = {}
 }) {
@@ -535,6 +659,28 @@ async function convertToSticker({
     const packPath = outputPath.replace('.webp', '.wastickers');
     await createWastickersArchive(outputPath, localVideoFile, packPath, isGifOrImage ? 0 : startTime, metadata);
 
+    // Optional Pro WhatsApp sticker sound (.opus)
+    let soundResult = { hasSound: false, soundPath: null, soundSizeBytes: 0, soundSizeKb: 0, reason: null };
+    if (isPro && includeSound) {
+      const soundOutputPath = outputPath.replace(/\.webp$/i, '.opus');
+      const useCustomAudio = Boolean(soundSource && fs.existsSync(soundSource));
+      const audioInputPath = useCustomAudio ? soundSource : localVideoFile;
+      const audioStartTime = useCustomAudio ? 0 : (isGifOrImage ? 0 : startTime);
+
+      if (useCustomAudio || !isGifOrImage) {
+        soundResult = await extractStickerSound({
+          audioInputPath,
+          soundOutputPath,
+          startTime: audioStartTime,
+          duration,
+          speed,
+          loopMode
+        });
+      } else {
+        soundResult = { hasSound: false, soundPath: null, soundSizeBytes: 0, soundSizeKb: 0, reason: 'GIFs and images have no audio track unless custom audio is uploaded' };
+      }
+    }
+
     const finalStats = fs.statSync(outputPath);
     return {
       path: outputPath,
@@ -543,7 +689,12 @@ async function convertToSticker({
       sizeKb: +(finalStats.size / 1024).toFixed(1),
       isCompliant: finalStats.size <= MAX_WHATSAPP_SIZE,
       maxLimitKb: 500,
-      dimensions: '512x512'
+      dimensions: '512x512',
+      hasSound: Boolean(soundResult.hasSound),
+      soundPath: soundResult.soundPath || null,
+      soundSizeBytes: soundResult.soundSizeBytes || 0,
+      soundSizeKb: soundResult.soundSizeKb || 0,
+      soundSkippedReason: soundResult.hasSound ? null : (soundResult.reason || null)
     };
   } finally {
     // Clean up all temporary downloaded/intermediate files
@@ -560,6 +711,10 @@ async function convertToSticker({
 module.exports = {
   convertToSticker,
   createWastickersArchive,
+  extractStickerSound,
+  probeHasAudioStream,
   getFfmpegPath,
-  MAX_WHATSAPP_SIZE
+  MAX_WHATSAPP_SIZE,
+  MAX_WHATSAPP_SOUND_SIZE,
+  MAX_WHATSAPP_SOUND_DURATION
 };

@@ -649,6 +649,11 @@
             <div class="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-black/70 backdrop-blur-sm text-[10px] font-mono text-emerald-400 border border-emerald-500/20 z-10 pointer-events-none">
               Source Video
             </div>
+
+            <button type="button" id="studioSoundPreviewBtn" class="hidden absolute bottom-2 right-2 px-2 py-1 rounded-lg bg-black/75 hover:bg-black/90 backdrop-blur-sm text-[10px] font-semibold text-amber-300 border border-amber-400/30 z-10 flex items-center gap-1 transition" title="Toggle preview audio">
+              <i data-lucide="volume-x" id="studioSoundPreviewIcon" class="w-3.5 h-3.5"></i>
+              <span id="studioSoundPreviewLabel">Muted</span>
+            </button>
           </div>
         </div>
 
@@ -795,6 +800,40 @@
               </div>
             </div>
           </div>
+
+          <!-- WhatsApp Sticker Sound (Pro Only) -->
+          <div class="pt-3 border-t border-amber-500/15 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[11px] font-semibold text-slate-200 flex items-center gap-1.5">
+                <i data-lucide="volume-2" class="w-3.5 h-3.5 text-amber-400"></i>
+                <span>Sticker Sound (WhatsApp Audio)</span>
+                <span class="pro-lock-pill px-1 py-0.2 text-[8px] font-extrabold rounded bg-amber-400/20 text-amber-300 border border-amber-400/30">PRO</span>
+              </span>
+              <span class="text-[10px] text-slate-400">Opus audio &middot; WhatsApp 2.26+</span>
+            </div>
+
+            <div class="flex items-center gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800">
+              <button type="button" data-sound="off" class="sound-mode-btn active flex-1 py-1.5 text-[11px] rounded-md bg-slate-800 text-white font-semibold transition">Silent (Muted)</button>
+              <button type="button" data-sound="on" data-pro-feature="true" class="sound-mode-btn flex-1 py-1.5 text-[11px] rounded-md text-slate-400 hover:text-white transition flex items-center justify-center gap-1">
+                <i data-lucide="music" class="w-3 h-3 text-amber-400"></i>
+                <span>Include Sound</span>
+              </button>
+            </div>
+
+            <div id="proSoundOptions" class="hidden space-y-2 bg-slate-950/70 p-2.5 rounded-lg border border-slate-800">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <span class="text-[11px] text-slate-300 truncate" id="proSoundSourceLabel">Using original video audio (trimmed to clip)</span>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <label for="proSoundFileInput" class="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-amber-300 border border-slate-700 cursor-pointer transition">
+                    Custom Audio...
+                  </label>
+                  <input type="file" id="proSoundFileInput" accept="audio/*,.mp3,.wav,.ogg,.opus,.m4a" class="hidden">
+                  <button type="button" id="proClearSoundFileBtn" class="hidden px-2 py-1 rounded-md bg-slate-800 hover:bg-red-950 text-[11px] text-slate-300 hover:text-red-300 border border-slate-700 transition">Clear</button>
+                </div>
+              </div>
+              <p class="text-[10px] text-slate-500">Exports a synced <code>.opus</code> sound clip (&le;10s, &le;1MB) alongside your 512&times;512 sticker.</p>
+            </div>
+          </div>
         </div>
 
         <!-- WhatsApp Sticker Metadata (EXIF) Collapsible -->
@@ -931,6 +970,24 @@
                   </div>
                 </div>
 
+                <!-- Interactive Sticker Sound Tap-to-Play Overlay (WhatsApp-style) -->
+                <button type="button" id="resultSoundToggleBtn" class="hidden absolute top-2.5 right-2.5 z-20 px-2.5 py-1.5 rounded-full bg-black/75 hover:bg-black/90 text-amber-300 border border-amber-400/40 backdrop-blur-md text-[11px] font-bold flex items-center gap-1.5 shadow-lg transition active:scale-95 cursor-pointer" title="Tap to play/mute sticker sound">
+                  <i data-lucide="volume-2" id="resultSoundToggleIcon" class="w-3.5 h-3.5"></i>
+                  <span id="resultSoundToggleText">Tap for Sound</span>
+                </button>
+                <audio id="resultStickerAudio" loop preload="auto" class="hidden"></audio>
+
+              </div>
+
+              <!-- Sound Sticker Status Pill -->
+              <div id="resultSoundBadge" class="hidden mt-3 w-full px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-2 text-xs">
+                <span class="flex items-center gap-1.5 text-amber-300 font-semibold">
+                  <i data-lucide="music" class="w-3.5 h-3.5"></i>
+                  <span id="resultSoundBadgeText">Sound Sticker Ready (.opus)</span>
+                </span>
+                <a id="downloadSoundBtn" href="#" download="sticker-sound.opus" class="px-2 py-0.5 rounded-md bg-amber-400/20 hover:bg-amber-400/30 text-amber-200 font-semibold text-[11px] border border-amber-400/30 transition">
+                  Download .opus
+                </a>
               </div>
 
               <!-- Size & Spec Badges -->
@@ -1725,6 +1782,7 @@
         <li class="flex items-center gap-2.5"><i data-lucide="infinity" class="w-4 h-4 text-amber-400 flex-shrink-0"></i><span><strong>Unlimited Stickers Every Day</strong> (Free accounts are limited to 4 stickers/day)</span></li>
         <li class="flex items-center gap-2.5"><i data-lucide="zap" class="w-4 h-4 text-amber-400 flex-shrink-0"></i><span><strong>Priority Conversion Queue</strong> + 4× higher rate limits + clips up to <strong>6s &amp; 20 FPS</strong></span></li>
         <li class="flex items-center gap-2.5"><i data-lucide="wand-2" class="w-4 h-4 text-amber-400 flex-shrink-0"></i><span><strong>Creative Studio Effects:</strong> Meme text overlays, white outlines, rounded/circle shapes, reverse &amp; boomerang loops</span></li>
+        <li class="flex items-center gap-2.5"><i data-lucide="volume-2" class="w-4 h-4 text-amber-400 flex-shrink-0"></i><span><strong>Stickers with Sound:</strong> Keep video audio or attach custom <code>.opus</code> sound clips for WhatsApp</span></li>
         <li class="flex items-center gap-2.5"><i data-lucide="tag" class="w-4 h-4 text-amber-400 flex-shrink-0"></i><span><strong>Custom WhatsApp EXIF Metadata:</strong> Set your own Pack Name &amp; Author (remove default branding)</span></li>
         <li class="flex items-center gap-2.5"><i data-lucide="shield-check" class="w-4 h-4 text-amber-400 flex-shrink-0"></i><span><strong>100% Ad-Free Experience</strong> across the entire web studio</span></li>
       </ul>
@@ -1831,7 +1889,7 @@
         </div>
         <div class="pro-welcome-perk flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-slate-900/90 border border-slate-800/90 text-xs text-slate-200" style="animation-delay: 0.38s;">
           <span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center flex-shrink-0"><i data-lucide="check" class="w-3.5 h-3.5"></i></span>
-          <span><strong>Creative Effects:</strong> Captions, borders &amp; boomerang loops</span>
+          <span><strong>Creative Effects:</strong> Captions, borders, sound stickers &amp; boomerang loops</span>
         </div>
         <div class="pro-welcome-perk flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-slate-900/90 border border-slate-800/90 text-xs text-slate-200" style="animation-delay: 0.51s;">
           <span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center flex-shrink-0"><i data-lucide="check" class="w-3.5 h-3.5"></i></span>
@@ -1850,8 +1908,8 @@
     </div>
   </div>
 
-  <script src="/pro.js?v=8"></script>
-  <script src="/app.js?v=4"></script>
+  <script src="/pro.js?v=9"></script>
+  <script src="/app.js?v=5"></script>
 </body>
 </html>
 

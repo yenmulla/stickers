@@ -53,6 +53,7 @@ public class StickerContentProvider extends ContentProvider {
     public static final String STICKER_FILE_NAME_IN_QUERY = "sticker_file_name";
     public static final String STICKER_FILE_EMOJI_IN_QUERY = "sticker_emoji";
     public static final String STICKER_FILE_ACCESSIBILITY_TEXT_IN_QUERY = "sticker_accessibility_text";
+    public static final String STICKER_SOUND_FILE_NAME_IN_QUERY = "sticker_sound_file_name";
 
     private static final int METADATA_CODE = 1;
     private static final int METADATA_CODE_FOR_SINGLE_PACK = 2;
@@ -187,7 +188,8 @@ public class StickerContentProvider extends ContentProvider {
         MatrixCursor cursor = new MatrixCursor(new String[]{
             STICKER_FILE_NAME_IN_QUERY,
             STICKER_FILE_EMOJI_IN_QUERY,
-            STICKER_FILE_ACCESSIBILITY_TEXT_IN_QUERY
+            STICKER_FILE_ACCESSIBILITY_TEXT_IN_QUERY,
+            STICKER_SOUND_FILE_NAME_IN_QUERY
         });
 
         List<StickerPack> packs = packManager.getPacks();
@@ -207,10 +209,14 @@ public class StickerContentProvider extends ContentProvider {
                 String emojiCsv = (sticker.emojis != null && !sticker.emojis.isEmpty())
                     ? TextUtils.join(",", sticker.emojis)
                     : "🔥,✨";
+                String soundFile = (sticker.soundFileName != null && !sticker.soundFileName.isEmpty())
+                    ? sticker.soundFileName
+                    : null;
                 cursor.addRow(new Object[]{
                     sticker.imageFileName,
                     emojiCsv,
-                    sticker.accessibilityText != null ? sticker.accessibilityText : ""
+                    sticker.accessibilityText != null ? sticker.accessibilityText : "",
+                    soundFile
                 });
             }
         }
@@ -279,6 +285,12 @@ public class StickerContentProvider extends ContentProvider {
         if (path != null) {
             if (path.endsWith("tray.png") || path.endsWith(".png")) {
                 return "image/png";
+            }
+            if (path.endsWith(".opus")) {
+                return "audio/ogg";
+            }
+            if (path.endsWith(".m4a")) {
+                return "audio/mp4";
             }
             if (path.contains("/" + STICKERS_ASSET_PATH)) {
                 return "image/webp";

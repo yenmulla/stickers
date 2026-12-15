@@ -5,14 +5,14 @@ plugins {
 
 android {
     namespace 'com.twitsticker.app'
-    compileSdk 35
+    compileSdk 36
 
     defaultConfig {
         applicationId "com.twitsticker.app"
         minSdk 24
         targetSdk 37
-        versionCode 5
-        versionName "1.0.4"
+        versionCode 6
+        versionName "1.0.5"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         
@@ -51,8 +51,7 @@ android {
         buildConfig true
     }
     aaptOptions {
-        noCompress "webp"
-        noCompress "png"
+        noCompress "webp", "png", "opus", "m4a"
     }
 }
 

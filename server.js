@@ -88,9 +88,22 @@ const upload = multer({
   limits: { fileSize: MAX_UPLOAD_MB * 1024 * 1024 } // 200MB max upload by default
 });
 
+const uploadStickerFiles = upload.fields([
+  { name: 'mediaFile', maxCount: 1 },
+  { name: 'soundFile', maxCount: 1 }
+]);
+
 function uploadSingleMedia(req, res, next) {
-  upload.single('mediaFile')(req, res, (err) => {
-    if (!err) return next();
+  uploadStickerFiles(req, res, (err) => {
+    if (!err) {
+      if (req.files && req.files.mediaFile && req.files.mediaFile[0]) {
+        req.file = req.files.mediaFile[0];
+      }
+      if (req.files && req.files.soundFile && req.files.soundFile[0]) {
+        req.soundFile = req.files.soundFile[0];
+      }
+      return next();
+    }
     if (err instanceof multer.MulterError) {
       if (err.code === 'LIMIT_FILE_SIZE') {
         console.warn(`[Upload] Rejected oversized file (${err.field || 'mediaFile'}): exceeds ${MAX_UPLOAD_MB}MB limit`);
@@ -383,7 +396,8 @@ const inFlightConversions = new Map();
  */
 function computeStickerCacheId({
   inputKey, startTime, duration, fps, quality, fitMode, speed,
-  loopMode, borderStyle, overlayText, textPosition, textColor, metadata
+  loopMode, borderStyle, overlayText, textPosition, textColor,
+  includeSound, soundKey, metadata
 }) {
   const norm = [
     inputKey.trim(),
@@ -398,6 +412,8 @@ function computeStickerCacheId({
     (overlayText || '').trim(),
     textPosition || 'bottom',
     textColor || 'white',
+    includeSound ? 'sound:1' : 'sound:0',
+    soundKey || 'none',
     (metadata.packName || 'TwitSticker').trim(),
     (metadata.author || 'gifsticker.site').trim(),
     ((metadata.emojis || ['🔥', '✨'])).slice(0, 3).sort().join(',')
@@ -411,7 +427,7 @@ function computeStickerCacheId({
  */
 function touchCachedFiles(stickerId) {
   const now = new Date();
-  ['.webp', '.wastickers', '.json'].forEach(ext => {
+  ['.webp', '.wastickers', '.json', '.opus'].forEach(ext => {
     const f = path.join(STICKERS_DIR, `${stickerId}${ext}`);
     if (fs.existsSync(f)) {
       try { fs.utimesSync(f, now, now); } catch (e) {}
@@ -759,7 +775,11 @@ app.get('/api/media/download', rateLimit({ windowMs: 60 * 1000, max: 20, proMax:
 // 2. Convert to WhatsApp sticker
 app.post('/api/convert', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 60, message: 'Too many conversion requests. Please wait a moment.' }), uploadSingleMedia, async (req, res) => {
   let tempUploadedFile = null;
+  let tempUploadedSoundFile = null;
   try {
+    if (req.soundFile) {
+      tempUploadedSoundFile = req.soundFile.path;
+    }
     const isPro = Boolean(req.user && req.user.isPro);
 
     // Enforce daily free sticker limit (4/day for Free, unlimited for Pro)
@@ -817,7 +837,7 @@ app.post('/api/convert', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 60, m
     const fitMode = req.body.fitMode === 'crop' ? 'crop' : 'fit';
     const speed = parseFloat(req.body.speed) || 1.0;
 
-    // Pro Creative Effects
+    // Pro Creative Effects & Sticker Sound
     const allowedLoops = ['normal', 'reverse', 'boomerang'];
     const requestedLoop = allowedLoops.includes(req.body.loopMode) ? req.body.loopMode : 'normal';
     const allowedBorders = ['none', 'white', 'rounded', 'circle'];
@@ -827,6 +847,18 @@ app.post('/api/convert', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 60, m
     const textPosition = allowedPositions.includes(req.body.textPosition) ? req.body.textPosition : 'bottom';
     const allowedColors = ['white', 'yellow', 'green', 'pink'];
     const textColor = allowedColors.includes(req.body.textColor) ? req.body.textColor : 'white';
+    const requestedSound =
+      req.body.includeSound === true ||
+      req.body.includeSound === 'true' ||
+      req.body.includeSound === '1' ||
+      Boolean(req.soundFile);
+
+    if (requestedSound && !isPro) {
+      return res.status(403).json({
+        error: 'Stickers with sound require TwitSticker Pro.',
+        code: 'PRO_REQUIRED'
+      });
+    }
 
     const usesProEffects =
       requestedLoop !== 'normal' ||
@@ -843,6 +875,19 @@ app.post('/api/convert', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 60, m
     const loopMode = isPro ? requestedLoop : 'normal';
     const borderStyle = isPro ? requestedBorder : 'none';
     const overlayText = isPro ? requestedOverlayText : '';
+    const includeSound = Boolean(isPro && requestedSound);
+    let soundKey = 'none';
+    if (includeSound) {
+      if (req.soundFile) {
+        try {
+          soundKey = fingerprintUploadedFile(req.soundFile.path);
+        } catch (e) {
+          soundKey = 'sound_' + Date.now();
+        }
+      } else {
+        soundKey = 'source';
+      }
+    }
 
     let emojis = ['🔥', '✨'];
     if (req.body.emojis) {
@@ -871,17 +916,23 @@ app.post('/api/convert', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 60, m
       overlayText,
       textPosition,
       textColor,
+      includeSound,
+      soundKey,
       metadata
     });
 
     const outputFilename = `${stickerId}.webp`;
     const outputPath = path.join(STICKERS_DIR, outputFilename);
     const packPath = path.join(STICKERS_DIR, `${stickerId}.wastickers`);
+    const soundFilename = `${stickerId}.opus`;
+    const soundPath = path.join(STICKERS_DIR, soundFilename);
     const metaFile = path.join(STICKERS_DIR, `${stickerId}.json`);
 
     const stickerUrl = `/stickers/${outputFilename}`;
     const downloadUrl = `/api/stickers/${stickerId}/download`;
     const packUrl = `/api/stickers/${stickerId}/pack`;
+    const soundStaticUrl = `/stickers/${soundFilename}`;
+    const soundDownloadUrl = `/api/stickers/${stickerId}/sound`;
     const shareUrl = `https://gifsticker.site/sticker/${stickerId}`;
 
     // 1. FAST PATH: Server-Side Cache Hit (Instant response, zero FFmpeg/CPU)
@@ -891,6 +942,15 @@ app.post('/api/convert', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 60, m
         if (stat.size > 1000) {
           touchCachedFiles(stickerId);
           const quota = incrementDailyUsage(req);
+          const hasSound = includeSound && fs.existsSync(soundPath) && fs.statSync(soundPath).size > 64;
+          const soundStat = hasSound ? fs.statSync(soundPath) : null;
+          let soundSkippedReason = null;
+          if (includeSound && !hasSound && fs.existsSync(metaFile)) {
+            try {
+              const cachedMeta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
+              soundSkippedReason = cachedMeta.soundSkippedReason || null;
+            } catch (e) {}
+          }
           console.log(`[CACHE HIT] Delivering cached sticker ${stickerId} for ${inputKey.slice(0, 50)}...`);
           return res.json({
             success: true,
@@ -900,6 +960,12 @@ app.post('/api/convert', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 60, m
             downloadUrl,
             packUrl,
             shareUrl,
+            hasSound,
+            soundUrl: hasSound ? soundStaticUrl : null,
+            soundDownloadUrl: hasSound ? soundDownloadUrl : null,
+            soundSizeBytes: soundStat ? soundStat.size : 0,
+            soundSizeKb: soundStat ? parseFloat((soundStat.size / 1024).toFixed(1)) : 0,
+            soundSkippedReason,
             sizeBytes: stat.size,
             sizeKb: parseFloat((stat.size / 1024).toFixed(1)),
             isCompliant: stat.size <= 500 * 1024,
@@ -920,6 +986,7 @@ app.post('/api/convert', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 60, m
       const result = await inFlightConversions.get(stickerId);
       touchCachedFiles(stickerId);
       const quota = incrementDailyUsage(req);
+      const hasSound = Boolean(result.hasSound);
       return res.json({
         success: true,
         cached: true,
@@ -928,6 +995,12 @@ app.post('/api/convert', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 60, m
         downloadUrl,
         packUrl,
         shareUrl,
+        hasSound,
+        soundUrl: hasSound ? soundStaticUrl : null,
+        soundDownloadUrl: hasSound ? soundDownloadUrl : null,
+        soundSizeBytes: result.soundSizeBytes || 0,
+        soundSizeKb: result.soundSizeKb || 0,
+        soundSkippedReason: result.soundSkippedReason || null,
         sizeBytes: result.sizeBytes,
         sizeKb: result.sizeKb,
         isCompliant: result.isCompliant,
@@ -940,7 +1013,7 @@ app.post('/api/convert', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 60, m
 
     // 3. EXECUTE CONVERSION: Enqueue task (Pro users get priority lane)
     const qStatus = conversionQueue.getStatus();
-    console.log(`Starting sticker conversion [${isPro ? 'PRO' : 'FREE'}]: source=${inputSource.slice(0, 50)}... [${startTime}s - ${startTime + duration}s] (queue: ${qStatus.queued} waiting)`);
+    console.log(`Starting sticker conversion [${isPro ? 'PRO' : 'FREE'}]: source=${inputSource.slice(0, 50)}... [${startTime}s - ${startTime + duration}s] sound=${includeSound} (queue: ${qStatus.queued} waiting)`);
 
     const conversionPromise = conversionQueue.enqueue(() => convertToSticker({
       inputSource,
@@ -956,6 +1029,8 @@ app.post('/api/convert', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 60, m
       overlayText,
       textPosition,
       textColor,
+      includeSound,
+      soundSource: (isPro && req.soundFile) ? req.soundFile.path : null,
       isPro,
       metadata
     }), { priority: isPro ? 1 : 0 });
@@ -969,6 +1044,8 @@ app.post('/api/convert', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 60, m
       inFlightConversions.delete(stickerId);
     }
 
+    const hasSound = Boolean(result.hasSound);
+
     // Persist sticker metadata for direct link sharing & info lookup
     try {
       fs.writeFileSync(metaFile, JSON.stringify({
@@ -976,6 +1053,10 @@ app.post('/api/convert', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 60, m
         sizeKb: result.sizeKb,
         sizeBytes: result.sizeBytes,
         isCompliant: result.isCompliant,
+        hasSound,
+        soundSizeKb: result.soundSizeKb || 0,
+        soundSizeBytes: result.soundSizeBytes || 0,
+        soundSkippedReason: result.soundSkippedReason || null,
         metadata,
         createdAt: Date.now()
       }));
@@ -993,6 +1074,12 @@ app.post('/api/convert', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 60, m
       downloadUrl,
       packUrl,
       shareUrl,
+      hasSound,
+      soundUrl: hasSound ? soundStaticUrl : null,
+      soundDownloadUrl: hasSound ? soundDownloadUrl : null,
+      soundSizeBytes: result.soundSizeBytes || 0,
+      soundSizeKb: result.soundSizeKb || 0,
+      soundSkippedReason: result.soundSkippedReason || null,
       sizeBytes: result.sizeBytes,
       sizeKb: result.sizeKb,
       isCompliant: result.isCompliant,
@@ -1009,10 +1096,15 @@ app.post('/api/convert', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 60, m
     }
     res.status(500).json({ error: err.message || 'Sticker conversion failed' });
   } finally {
-    // Clean up temporary upload
+    // Clean up temporary uploads
     if (tempUploadedFile && fs.existsSync(tempUploadedFile)) {
       try {
         fs.unlinkSync(tempUploadedFile);
+      } catch (e) {}
+    }
+    if (tempUploadedSoundFile && fs.existsSync(tempUploadedSoundFile)) {
+      try {
+        fs.unlinkSync(tempUploadedSoundFile);
       } catch (e) {}
     }
   }
@@ -1060,6 +1152,28 @@ app.get('/api/stickers/:id/pack', (req, res) => {
   readStream.pipe(res);
 });
 
+// 3.1b Download Sticker Sound (.opus) endpoint (Pro feature)
+app.get('/api/stickers/:id/sound', (req, res) => {
+  const { id } = req.params;
+  const soundPath = path.resolve(STICKERS_DIR, `${id}.opus`);
+
+  if (!fs.existsSync(soundPath)) {
+    return res.status(404).json({ error: 'Sticker sound not found' });
+  }
+
+  touchCachedFiles(id);
+  const stat = fs.statSync(soundPath);
+  res.writeHead(200, {
+    'Content-Type': 'audio/ogg',
+    'Content-Length': stat.size,
+    'Accept-Ranges': 'bytes',
+    'Content-Disposition': `attachment; filename="sticker-sound-${id.slice(0, 8)}.opus"`
+  });
+
+  const readStream = fs.createReadStream(soundPath);
+  readStream.pipe(res);
+});
+
 // 3.2 Get Sticker Metadata for Shared Link
 app.get('/api/stickers/:id/info', (req, res) => {
   const { id } = req.params;
@@ -1070,6 +1184,9 @@ app.get('/api/stickers/:id/info', (req, res) => {
 
   touchCachedFiles(id);
   const stat = fs.statSync(stickerPath);
+  const soundPath = path.resolve(STICKERS_DIR, `${id}.opus`);
+  const hasSound = fs.existsSync(soundPath) && fs.statSync(soundPath).size > 64;
+  const soundStat = hasSound ? fs.statSync(soundPath) : null;
   const metaPath = path.resolve(STICKERS_DIR, `${id}.json`);
   let metadata = { packName: 'TwitSticker', author: 'gifsticker.site', emojis: ['🔥', '✨'] };
   if (fs.existsSync(metaPath)) {
@@ -1085,6 +1202,11 @@ app.get('/api/stickers/:id/info', (req, res) => {
     url: `/stickers/${id}.webp`,
     downloadUrl: `/api/stickers/${id}/download`,
     packUrl: `/api/stickers/${id}/pack`,
+    hasSound,
+    soundUrl: hasSound ? `/stickers/${id}.opus` : null,
+    soundDownloadUrl: hasSound ? `/api/stickers/${id}/sound` : null,
+    soundSizeBytes: soundStat ? soundStat.size : 0,
+    soundSizeKb: soundStat ? parseFloat((soundStat.size / 1024).toFixed(1)) : 0,
     shareUrl: `https://gifsticker.site/sticker/${id}`,
     sizeBytes: stat.size,
     sizeKb: parseFloat((stat.size / 1024).toFixed(1)),

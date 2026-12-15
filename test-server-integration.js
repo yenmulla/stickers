@@ -163,6 +163,28 @@ async function runIntegrationTest() {
     console.log(`GET /api/stickers/${convData.stickerId}/pack -> Status: ${packRes.status}, Content-Length: ${packRes.headers['content-length']}`);
     if (packRes.status !== 200) throw new Error('Failed to download sticker pack');
 
+    // 6.1 Test Pro Gating on Sound Stickers (non-Pro request MUST be rejected with 403 PRO_REQUIRED)
+    console.log('Testing Pro gating for includeSound=true as non-Pro user...');
+    const freeSoundRes = await httpPostJson('http://localhost:3099/api/convert', {
+      videoUrl: '/samples/sample-bars.mp4',
+      startTime: 0,
+      duration: 1.5,
+      fps: 12,
+      includeSound: true
+    });
+    const freeSoundData = JSON.parse(freeSoundRes.body);
+    console.log('Free user sound request -> Status:', freeSoundRes.status, 'Code:', freeSoundData.code);
+    if (freeSoundRes.status !== 403 || freeSoundData.code !== 'PRO_REQUIRED') {
+      throw new Error(`Expected 403 PRO_REQUIRED for free user sound sticker, got ${freeSoundRes.status} (${freeSoundData.code})`);
+    }
+
+    // 6.2 Test /api/stickers/:id/sound returns 404 for silent sticker
+    const silentSoundRes = await httpGet(`http://localhost:3099/api/stickers/${convData.stickerId}/sound`);
+    console.log(`GET /api/stickers/${convData.stickerId}/sound (silent) -> Status: ${silentSoundRes.status}`);
+    if (silentSoundRes.status !== 404) {
+      throw new Error(`Expected 404 for silent sticker sound, got ${silentSoundRes.status}`);
+    }
+
     // 7. Test Universal GIF Link Extraction & Conversion (non-Twitter links)
     console.log('Testing /api/extract with GIPHY share page link...');
     const giphyExtractRes = await httpPostJson('http://localhost:3099/api/extract', {

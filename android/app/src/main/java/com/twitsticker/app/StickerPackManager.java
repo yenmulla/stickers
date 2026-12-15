@@ -5,10 +5,12 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.content.pm.ResolveInfo;
-import android.net.Uri;
+import android.os.Build;
 import android.util.Log;
 import android.widget.Toast;
+
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.appcompat.app.AlertDialog;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -152,7 +154,8 @@ public class StickerPackManager {
                             emojis.add("🔥");
                             emojis.add("✨");
                         }
-                        pack.stickers.add(new Sticker(fileName, emojis));
+                        String soundFileName = stObj.optString("soundFileName", "");
+                        pack.stickers.add(new Sticker(fileName, emojis, "", soundFileName));
                     }
                 }
                 list.add(pack);
@@ -186,6 +189,9 @@ public class StickerPackManager {
                         emojisArr.put(em);
                     }
                     stObj.put("emojis", emojisArr);
+                    if (sticker.soundFileName != null && !sticker.soundFileName.isEmpty()) {
+                        stObj.put("soundFileName", sticker.soundFileName);
+                    }
                     stickersArr.put(stObj);
                 }
                 obj.put("stickers", stickersArr);
@@ -201,6 +207,10 @@ public class StickerPackManager {
     }
 
     public synchronized StickerPack addStickerToPack(String packId, String packName, String author, File stickerFile, List<String> emojis) {
+        return addStickerToPack(packId, packName, author, stickerFile, emojis, null);
+    }
+
+    public synchronized StickerPack addStickerToPack(String packId, String packName, String author, File stickerFile, List<String> emojis, File soundFile) {
         List<StickerPack> packs = getPacks();
         StickerPack targetPack = null;
         for (StickerPack p : packs) {
@@ -235,6 +245,18 @@ public class StickerPackManager {
         File destFile = new File(packDir, finalFileName);
         copyFile(stickerFile, destFile);
 
+        String finalSoundFileName = "";
+        if (soundFile != null && soundFile.exists() && soundFile.length() > 0 && soundFile.length() <= 1024 * 1024) {
+            String candidateSoundName = soundFile.getName();
+            if (candidateSoundName.length() <= 128 && !candidateSoundName.contains("/") && !candidateSoundName.contains("..")) {
+                File destSoundFile = new File(packDir, candidateSoundName);
+                copyFile(soundFile, destSoundFile);
+                if (destSoundFile.exists() && destSoundFile.length() > 0) {
+                    finalSoundFileName = candidateSoundName;
+                }
+            }
+        }
+
         // Log existing files in packDir for diagnostics
         for (Sticker existing : targetPack.stickers) {
             File ef = new File(packDir, existing.imageFileName);
@@ -256,7 +278,7 @@ public class StickerPackManager {
 
         // Keep only valid, non-corrupted recent stickers (and always ensure clean starter fallbacks)
         targetPack.stickers.clear();
-        targetPack.stickers.add(new Sticker(finalFileName, cleanEmojis));
+        targetPack.stickers.add(new Sticker(finalFileName, cleanEmojis, "", finalSoundFileName));
 
         copyAssetToInternalStorage("starter1.webp", new File(packDir, "starter1.webp"), true);
         copyAssetToInternalStorage("starter2.webp", new File(packDir, "starter2.webp"), true);
@@ -297,23 +319,48 @@ public class StickerPackManager {
         String authority = (BuildConfig.CONTENT_PROVIDER_AUTHORITY != null && !BuildConfig.CONTENT_PROVIDER_AUTHORITY.isEmpty())
             ? BuildConfig.CONTENT_PROVIDER_AUTHORITY
             : "com.twitsticker.app.stickercontentprovider";
+
+        boolean hasWhatsApp = isPackageInstalled(WHATSAPP_PACKAGE_NAME, activity.getPackageManager());
+        boolean hasWhatsAppBusiness = isPackageInstalled(WHATSAPP_BUSINESS_PACKAGE_NAME, activity.getPackageManager());
+
+        if (hasWhatsApp && hasWhatsAppBusiness) {
+            final String packId = pack.identifier;
+            final String packName = pack.name;
+            new AlertDialog.Builder(activity)
+                .setTitle("Add Sticker Pack to")
+                .setItems(new CharSequence[]{"WhatsApp", "WhatsApp Business"}, (dialog, which) -> {
+                    String targetPkg = (which == 0) ? WHATSAPP_PACKAGE_NAME : WHATSAPP_BUSINESS_PACKAGE_NAME;
+                    launchWhatsAppIntent(activity, targetPkg, packId, authority, packName);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+        } else if (hasWhatsApp) {
+            launchWhatsAppIntent(activity, WHATSAPP_PACKAGE_NAME, pack.identifier, authority, pack.name);
+        } else if (hasWhatsAppBusiness) {
+            launchWhatsAppIntent(activity, WHATSAPP_BUSINESS_PACKAGE_NAME, pack.identifier, authority, pack.name);
+        } else {
+            Toast.makeText(activity, "WhatsApp is not installed on this device", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void launchWhatsAppIntent(Activity activity, String packageName, String packId, String authority, String packName) {
         Intent intent = new Intent();
         intent.setAction("com.whatsapp.intent.action.ENABLE_STICKER_PACK");
-        intent.putExtra(EXTRA_STICKER_PACK_ID, pack.identifier);
+        intent.putExtra(EXTRA_STICKER_PACK_ID, packId);
         intent.putExtra(EXTRA_STICKER_PACK_AUTHORITY, authority);
-        intent.putExtra(EXTRA_STICKER_PACK_NAME, pack.name);
+        intent.putExtra(EXTRA_STICKER_PACK_NAME, packName);
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        intent.setPackage(packageName);
 
         try {
-            if (isPackageInstalled(WHATSAPP_PACKAGE_NAME, activity.getPackageManager())) {
-                intent.setPackage(WHATSAPP_PACKAGE_NAME);
-                activity.startActivityForResult(intent, ADD_PACK_REQUEST_CODE);
-            } else if (isPackageInstalled(WHATSAPP_BUSINESS_PACKAGE_NAME, activity.getPackageManager())) {
-                intent.setPackage(WHATSAPP_BUSINESS_PACKAGE_NAME);
-                activity.startActivityForResult(intent, ADD_PACK_REQUEST_CODE);
-            } else {
-                Toast.makeText(activity, "WhatsApp is not installed on this device", Toast.LENGTH_LONG).show();
+            if (activity instanceof MainActivity) {
+                ActivityResultLauncher<Intent> launcher = ((MainActivity) activity).getWhatsappPackLauncher();
+                if (launcher != null) {
+                    launcher.launch(intent);
+                    return;
+                }
             }
+            activity.startActivityForResult(intent, ADD_PACK_REQUEST_CODE);
         } catch (ActivityNotFoundException e) {
             Toast.makeText(activity, "Failed to launch WhatsApp: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
@@ -330,7 +377,11 @@ public class StickerPackManager {
 
     private boolean isPackageInstalled(String packageName, PackageManager packageManager) {
         try {
-            packageManager.getPackageInfo(packageName, 0);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0));
+            } else {
+                packageManager.getPackageInfo(packageName, 0);
+            }
             return true;
         } catch (PackageManager.NameNotFoundException e) {
             return false;

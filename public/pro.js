@@ -478,6 +478,23 @@
         ? 'e.g. WHEN IT WORKS FIRST TRY'
         : 'Upgrade to Pro to add meme captions...';
     }
+
+    const proSoundFileInput = document.getElementById('proSoundFileInput');
+    if (proSoundFileInput) {
+      proSoundFileInput.disabled = !proState.isPro;
+    }
+
+    if (!proState.isPro) {
+      const soundOptions = document.getElementById('proSoundOptions');
+      if (soundOptions) soundOptions.classList.add('hidden');
+      document.querySelectorAll('.sound-mode-btn').forEach(btn => {
+        const isOff = btn.dataset.sound === 'off';
+        btn.classList.toggle('bg-slate-800', isOff);
+        btn.classList.toggle('text-white', isOff);
+        btn.classList.toggle('font-semibold', isOff);
+        btn.classList.toggle('text-slate-400', !isOff);
+      });
+    }
   }
 
   function wireUiHandlers() {

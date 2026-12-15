@@ -2,39 +2,48 @@ package com.twitsticker.app;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.app.DownloadManager;
 import android.app.NotificationManager;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
-import android.content.DialogInterface;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.os.Message;
+import android.provider.OpenableColumns;
 import android.text.TextUtils;
 import android.util.Log;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
+import android.webkit.CookieManager;
+import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.EditText;
 import android.widget.ProgressBar;
 import android.widget.Toast;
 
 import androidx.activity.EdgeToEdge;
+import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
-import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.IntentCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -53,16 +62,17 @@ import com.google.firebase.messaging.FirebaseMessaging;
 
 import org.json.JSONObject;
 
+import java.io.InputStream;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class MainActivity extends AppCompatActivity {
     private static final String TAG = "MainActivity";
     public static final String SERVER_URL = "https://gifsticker.site";
-
-    private static final int FILE_CHOOSER_REQUEST_CODE = 101;
-    private static final int NOTIFICATION_PERMISSION_REQUEST_CODE = 102;
-    private static final int GOOGLE_SIGN_IN_REQUEST_CODE = 103;
+    private static final String NATIVE_SHARED_MEDIA_PATH = "/__native_shared_media__";
 
     private GoogleSignInClient googleSignInClient;
 
@@ -71,15 +81,27 @@ public class MainActivity extends AppCompatActivity {
     private ProgressBar progressBar;
     private StickerPackManager packManager;
     private WebAppInterface webAppInterface;
+    private OnBackPressedCallback backPressedCallback;
 
     private ValueCallback<Uri[]> fileUploadCallback;
     private String pendingSharedUrl = null;
+    private Uri pendingSharedMediaUri = null;
+    private String pendingSharedMediaName = null;
+    private String pendingSharedMediaMime = null;
+    private boolean isPageReady = false;
+
+    private ActivityResultLauncher<Intent> fileChooserLauncher;
+    private ActivityResultLauncher<Intent> googleSignInLauncher;
+    private ActivityResultLauncher<Intent> whatsappPackLauncher;
+    private ActivityResultLauncher<String> notificationPermissionLauncher;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         EdgeToEdge.enable(this);
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
+
+        registerActivityResultLaunchers();
 
         Toolbar toolbar = findViewById(R.id.toolbar);
         setSupportActionBar(toolbar);
@@ -93,15 +115,11 @@ public class MainActivity extends AppCompatActivity {
                 Insets systemBars = windowInsets.getInsets(
                         WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
                 );
+                Insets ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
+                int bottomInset = Math.max(systemBars.bottom, ime.bottom);
 
-                toolbar.setPadding(
-                        systemBars.left,
-                        systemBars.top,
-                        systemBars.right,
-                        0
-                );
-
-                v.setPadding(0, 0, 0, systemBars.bottom);
+                toolbar.setPadding(0, systemBars.top, 0, 0);
+                v.setPadding(systemBars.left, 0, systemBars.right, bottomInset);
 
                 return windowInsets;
             });
@@ -120,6 +138,7 @@ public class MainActivity extends AppCompatActivity {
         swipeRefresh = findViewById(R.id.swipeRefresh);
         webView = findViewById(R.id.webView);
 
+        setupPredictiveBackNavigation();
         setupWebView();
         setupPushNotifications();
         handleIntent(getIntent());
@@ -131,6 +150,110 @@ public class MainActivity extends AppCompatActivity {
         });
 
         loadCurrentServer();
+    }
+
+    private void registerActivityResultLaunchers() {
+        fileChooserLauncher = registerForActivityResult(
+                new ActivityResultContracts.StartActivityForResult(),
+                result -> {
+                    if (fileUploadCallback != null) {
+                        Uri[] results = null;
+                        Intent data = result.getData();
+                        if (result.getResultCode() == RESULT_OK && data != null) {
+                            if (data.getDataString() != null) {
+                                results = new Uri[]{Uri.parse(data.getDataString())};
+                            } else if (data.getClipData() != null) {
+                                final int count = data.getClipData().getItemCount();
+                                results = new Uri[count];
+                                for (int i = 0; i < count; i++) {
+                                    results[i] = data.getClipData().getItemAt(i).getUri();
+                                }
+                            }
+                        }
+                        fileUploadCallback.onReceiveValue(results);
+                        fileUploadCallback = null;
+                    }
+                }
+        );
+
+        googleSignInLauncher = registerForActivityResult(
+                new ActivityResultContracts.StartActivityForResult(),
+                result -> {
+                    Task<GoogleSignInAccount> task = GoogleSignIn.getSignedInAccountFromIntent(result.getData());
+                    try {
+                        GoogleSignInAccount account = task.getResult(ApiException.class);
+                        String idToken = account != null ? account.getIdToken() : null;
+                        if (idToken != null && !idToken.isEmpty()) {
+                            Log.d(TAG, "Native Google Sign-In succeeded for: " + account.getEmail());
+                            notifyWebGoogleIdToken(idToken);
+                        } else {
+                            notifyWebGoogleSignInError("Could not retrieve Google ID token. Please try again.");
+                        }
+                    } catch (ApiException e) {
+                        Log.w(TAG, "Native Google Sign-In failed/cancelled, code=" + e.getStatusCode(), e);
+                        if (e.getStatusCode() == 12501) {
+                            notifyWebGoogleSignInError("");
+                        } else {
+                            notifyWebGoogleSignInError("Google Sign-In failed (code " + e.getStatusCode() + ").");
+                        }
+                    }
+                }
+        );
+
+        whatsappPackLauncher = registerForActivityResult(
+                new ActivityResultContracts.StartActivityForResult(),
+                result -> {
+                    int resultCode = result.getResultCode();
+                    Intent data = result.getData();
+                    if (resultCode == RESULT_OK) {
+                        Toast.makeText(this, "🎉 Sticker Pack successfully added to WhatsApp!", Toast.LENGTH_LONG).show();
+                    } else if (resultCode == RESULT_CANCELED && data != null) {
+                        String validationError = data.getStringExtra("validation_error");
+                        if (validationError != null) {
+                            Log.e(TAG, "WhatsApp validation error: " + validationError);
+                            Toast.makeText(this, "WhatsApp error: " + validationError, Toast.LENGTH_LONG).show();
+                        }
+                    }
+                }
+        );
+
+        notificationPermissionLauncher = registerForActivityResult(
+                new ActivityResultContracts.RequestPermission(),
+                isGranted -> {
+                    if (Boolean.TRUE.equals(isGranted)) {
+                        Log.d(TAG, "POST_NOTIFICATIONS permission granted by user");
+                        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                        TwitStickerMessagingService.ensureNotificationChannel(nm);
+                        FirebaseMessaging.getInstance().subscribeToTopic("all_users");
+                        FirebaseMessaging.getInstance().subscribeToTopic("announcements");
+                    }
+                }
+        );
+    }
+
+    private void setupPredictiveBackNavigation() {
+        backPressedCallback = new OnBackPressedCallback(false) {
+            @Override
+            public void handleOnBackPressed() {
+                if (webView != null && webView.canGoBack()) {
+                    webView.goBack();
+                } else {
+                    setEnabled(false);
+                    getOnBackPressedDispatcher().onBackPressed();
+                }
+            }
+        };
+        getOnBackPressedDispatcher().addCallback(this, backPressedCallback);
+    }
+
+    private void updateBackNavigationState() {
+        if (backPressedCallback != null) {
+            backPressedCallback.setEnabled(webView != null && webView.canGoBack());
+        }
+    }
+
+    public ActivityResultLauncher<Intent> getWhatsappPackLauncher() {
+        return whatsappPackLauncher;
     }
 
     @Override
@@ -147,19 +270,13 @@ public class MainActivity extends AppCompatActivity {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             TwitStickerMessagingService.ensureNotificationChannel(nm);
 
-            // Request POST_NOTIFICATIONS runtime permission on Android 13+ (API 33+)
             if (Build.VERSION.SDK_INT >= 33) {
                 if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                         != PackageManager.PERMISSION_GRANTED) {
-                    ActivityCompat.requestPermissions(
-                            this,
-                            new String[]{Manifest.permission.POST_NOTIFICATIONS},
-                            NOTIFICATION_PERMISSION_REQUEST_CODE
-                    );
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS);
                 }
             }
 
-            // Retrieve FCM Registration Token and subscribe to broadcast topics
             FirebaseMessaging.getInstance().getToken()
                     .addOnCompleteListener(task -> {
                         if (task.isSuccessful() && task.getResult() != null) {
@@ -175,20 +292,6 @@ public class MainActivity extends AppCompatActivity {
                     .addOnCompleteListener(task -> Log.d(TAG, "FCM topic 'announcements' subscribed: " + task.isSuccessful()));
         } catch (Exception e) {
             Log.w(TAG, "FCM setup notice: " + e.getMessage());
-        }
-    }
-
-    @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == NOTIFICATION_PERMISSION_REQUEST_CODE) {
-            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                Log.d(TAG, "POST_NOTIFICATIONS permission granted by user");
-                NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-                TwitStickerMessagingService.ensureNotificationChannel(nm);
-                FirebaseMessaging.getInstance().subscribeToTopic("all_users");
-                FirebaseMessaging.getInstance().subscribeToTopic("announcements");
-            }
         }
     }
 
@@ -223,6 +326,18 @@ public class MainActivity extends AppCompatActivity {
                         injectSharedUrlIfReady();
                     }
                 }
+            } else if (type.startsWith("image/") || type.startsWith("video/")) {
+                Uri streamUri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri.class);
+                if (streamUri != null) {
+                    String resolvedMime = getContentResolver().getType(streamUri);
+                    if (TextUtils.isEmpty(resolvedMime)) {
+                        resolvedMime = type;
+                    }
+                    pendingSharedMediaUri = streamUri;
+                    pendingSharedMediaMime = resolvedMime;
+                    pendingSharedMediaName = resolveDisplayName(streamUri, resolvedMime);
+                    injectSharedMediaIfReady();
+                }
             }
         } else if (Intent.ACTION_VIEW.equals(action)) {
             Uri data = intent.getData();
@@ -231,17 +346,29 @@ public class MainActivity extends AppCompatActivity {
                     ("add".equalsIgnoreCase(data.getHost()) || data.getQueryParameter("stickerId") != null || data.getQueryParameter("url") != null)) {
                     String stickerId = data.getQueryParameter("stickerId");
                     String stickerUrl = data.getQueryParameter("url");
+                    String soundUrl = data.getQueryParameter("soundUrl");
                     String packName = data.getQueryParameter("packName");
                     String author = data.getQueryParameter("author");
                     String emojis = data.getQueryParameter("emojis");
                     if (stickerUrl != null && !stickerUrl.isEmpty() && webAppInterface != null) {
-                        webAppInterface.addStickerToWhatsApp(
-                            stickerId != null ? stickerId : "sticker_" + System.currentTimeMillis(),
-                            packName != null ? packName : "TwitSticker",
-                            author != null ? author : "gifsticker.site",
-                            stickerUrl,
-                            emojis != null ? emojis : "[\"🔥\",\"✨\"]"
-                        );
+                        if (soundUrl != null && !soundUrl.isEmpty()) {
+                            webAppInterface.addStickerToWhatsAppWithSound(
+                                stickerId != null ? stickerId : "sticker_" + System.currentTimeMillis(),
+                                packName != null ? packName : "TwitSticker",
+                                author != null ? author : "gifsticker.site",
+                                stickerUrl,
+                                emojis != null ? emojis : "[\"🔥\",\"✨\"]",
+                                soundUrl
+                            );
+                        } else {
+                            webAppInterface.addStickerToWhatsApp(
+                                stickerId != null ? stickerId : "sticker_" + System.currentTimeMillis(),
+                                packName != null ? packName : "TwitSticker",
+                                author != null ? author : "gifsticker.site",
+                                stickerUrl,
+                                emojis != null ? emojis : "[\"🔥\",\"✨\"]"
+                            );
+                        }
                         return;
                     }
                 }
@@ -249,6 +376,36 @@ public class MainActivity extends AppCompatActivity {
                 injectSharedUrlIfReady();
             }
         }
+    }
+
+    private String resolveDisplayName(Uri uri, String mimeType) {
+        String name = null;
+        try (Cursor cursor = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) {
+                    name = cursor.getString(idx);
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Could not query display name for shared media: " + e.getMessage());
+        }
+        if (TextUtils.isEmpty(name)) {
+            String ext = "bin";
+            if (mimeType != null) {
+                String lower = mimeType.toLowerCase(Locale.US);
+                if (lower.contains("gif")) ext = "gif";
+                else if (lower.contains("webp")) ext = "webp";
+                else if (lower.contains("png")) ext = "png";
+                else if (lower.contains("jpeg") || lower.contains("jpg")) ext = "jpg";
+                else if (lower.contains("webm")) ext = "webm";
+                else if (lower.contains("quicktime") || lower.contains("mov")) ext = "mov";
+                else if (lower.startsWith("video/")) ext = "mp4";
+                else if (lower.startsWith("image/")) ext = "png";
+            }
+            name = "shared_media_" + System.currentTimeMillis() + "." + ext;
+        }
+        return name;
     }
 
     private String extractUrlFromText(String text) {
@@ -261,11 +418,102 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void injectSharedUrlIfReady() {
-        if (pendingSharedUrl != null && webView != null) {
-            String script = "if (window.handleSharedUrl) { window.handleSharedUrl('" + pendingSharedUrl + "'); } " +
-                            "else { var el = document.getElementById('tweetUrlInput'); if (el) { el.value = '" + pendingSharedUrl + "'; var btn = document.getElementById('fetchBtn'); if(btn) btn.click(); } }";
+        if (pendingSharedUrl != null && webView != null && isPageReady) {
+            String quotedUrl = JSONObject.quote(pendingSharedUrl);
+            String script = "if (window.handleSharedUrl) { window.handleSharedUrl(" + quotedUrl + "); } " +
+                            "else { var el = document.getElementById('tweetUrlInput'); if (el) { el.value = " + quotedUrl + "; var btn = document.getElementById('fetchBtn'); if(btn) btn.click(); } }";
             webView.evaluateJavascript(script, null);
             pendingSharedUrl = null;
+        }
+    }
+
+    private void injectSharedMediaIfReady() {
+        if (pendingSharedMediaUri != null && webView != null && isPageReady) {
+            String mediaUrl = SERVER_URL + NATIVE_SHARED_MEDIA_PATH + "?t=" + System.currentTimeMillis();
+            String quotedUrl = JSONObject.quote(mediaUrl);
+            String quotedName = JSONObject.quote(pendingSharedMediaName != null ? pendingSharedMediaName : "shared_media");
+            String quotedMime = JSONObject.quote(pendingSharedMediaMime != null ? pendingSharedMediaMime : "application/octet-stream");
+            String script =
+                    "(async function(){" +
+                    "  var u=" + quotedUrl + ", n=" + quotedName + ", m=" + quotedMime + ";" +
+                    "  if (window.handleSharedMedia) { window.handleSharedMedia(u, n, m); return; }" +
+                    "  try {" +
+                    "    var res = await fetch(u);" +
+                    "    var blob = await res.blob();" +
+                    "    var file = new File([blob], n, { type: m || blob.type });" +
+                    "    var input = document.getElementById('fileInput');" +
+                    "    if (input) {" +
+                    "      var dt = new DataTransfer(); dt.items.add(file); input.files = dt.files;" +
+                    "      input.dispatchEvent(new Event('change', { bubbles: true }));" +
+                    "    }" +
+                    "  } catch(e) { console.error('Shared media handoff failed', e); }" +
+                    "})();";
+            webView.evaluateJavascript(script, null);
+        }
+    }
+
+    private boolean isInAppHost(String host) {
+        if (host == null) return false;
+        String lower = host.toLowerCase(Locale.US);
+        return lower.equals("gifsticker.site")
+                || lower.endsWith(".gifsticker.site")
+                || lower.equals("checkout.paystack.com")
+                || lower.endsWith(".paystack.com")
+                || lower.endsWith(".paystack.co");
+    }
+
+    private void openExternalUri(Uri uri) {
+        if (uri == null) return;
+        try {
+            Intent intent;
+            if ("intent".equalsIgnoreCase(uri.getScheme())) {
+                intent = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME);
+            } else {
+                intent = new Intent(Intent.ACTION_VIEW, uri);
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "No app found to open this link.", Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to open external URI: " + uri, e);
+        }
+    }
+
+    private void handleWebDownload(String url, String userAgent, String contentDisposition, String mimeType) {
+        if (TextUtils.isEmpty(url)) return;
+        if (url.startsWith("blob:") || url.startsWith("data:")) {
+            Toast.makeText(this, "Use the WhatsApp button to save this sticker directly.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            String fileName = URLUtil.guessFileName(url, contentDisposition, mimeType);
+            DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
+            if (!TextUtils.isEmpty(mimeType)) {
+                request.setMimeType(mimeType);
+            }
+            String cookies = CookieManager.getInstance().getCookie(url);
+            if (!TextUtils.isEmpty(cookies)) {
+                request.addRequestHeader("cookie", cookies);
+            }
+            if (!TextUtils.isEmpty(userAgent)) {
+                request.addRequestHeader("User-Agent", userAgent);
+            }
+            request.setTitle(fileName);
+            request.setDescription("Downloading from TwitSticker...");
+            request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
+
+            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+            if (dm != null) {
+                dm.enqueue(request);
+                Toast.makeText(this, "Downloading " + fileName + "...", Toast.LENGTH_SHORT).show();
+            } else {
+                openExternalUri(Uri.parse(url));
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "DownloadManager failed, falling back to browser: " + e.getMessage());
+            openExternalUri(Uri.parse(url));
         }
     }
 
@@ -279,25 +527,85 @@ public class MainActivity extends AppCompatActivity {
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setAllowFileAccess(true);
         settings.setAllowContentAccess(true);
-        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " TwitStickerApp/1.0.4");
-        webView.clearCache(true);
+        settings.setSupportMultipleWindows(true);
+        settings.setJavaScriptCanOpenWindowsAutomatically(true);
+        settings.setUserAgentString(settings.getUserAgentString() + " TwitStickerApp/" + BuildConfig.VERSION_NAME);
 
         // Add JavaScript bridge for WhatsApp native sticker export
         webView.addJavascriptInterface(webAppInterface, "TwitStickerNative");
 
+        // Handle <a download> and file download responses natively via DownloadManager
+        webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) ->
+                handleWebDownload(url, userAgent, contentDisposition, mimeType));
+
         webView.setWebViewClient(new WebViewClient() {
+            @Nullable
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                if (uri != null && NATIVE_SHARED_MEDIA_PATH.equals(uri.getPath()) && pendingSharedMediaUri != null) {
+                    try {
+                        InputStream is = getContentResolver().openInputStream(pendingSharedMediaUri);
+                        if (is != null) {
+                            String mime = pendingSharedMediaMime != null ? pendingSharedMediaMime : "application/octet-stream";
+                            Map<String, String> headers = new HashMap<>();
+                            headers.put("Cache-Control", "no-store");
+                            return new WebResourceResponse(mime, null, 200, "OK", headers, is);
+                        }
+                    } catch (Exception e) {
+                        Log.e(TAG, "Failed to stream shared media to WebView", e);
+                    }
+                }
+                return super.shouldInterceptRequest(view, request);
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                if (uri == null) return false;
+
+                String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.US) : "";
+                if ("twitsticker".equals(scheme)) {
+                    handleIntent(new Intent(Intent.ACTION_VIEW, uri));
+                    return true;
+                }
+
+                if ("http".equals(scheme) || "https".equals(scheme)) {
+                    if (isInAppHost(uri.getHost())) {
+                        return false;
+                    }
+                    openExternalUri(uri);
+                    return true;
+                }
+
+                // whatsapp://, mailto:, tel:, intent://, etc.
+                openExternalUri(uri);
+                return true;
+            }
+
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                isPageReady = false;
                 progressBar.setVisibility(View.VISIBLE);
+                updateBackNavigationState();
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
+                isPageReady = true;
                 progressBar.setVisibility(View.GONE);
                 swipeRefresh.setRefreshing(false);
+                updateBackNavigationState();
                 injectSharedUrlIfReady();
+                injectSharedMediaIfReady();
+            }
+
+            @Override
+            public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+                super.doUpdateVisitedHistory(view, url, isReload);
+                updateBackNavigationState();
             }
 
             @Override
@@ -318,6 +626,30 @@ public class MainActivity extends AppCompatActivity {
             }
 
             @Override
+            public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
+                WebView tempWebView = new WebView(MainActivity.this);
+                tempWebView.setWebViewClient(new WebViewClient() {
+                    @Override
+                    public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
+                        Uri target = req.getUrl();
+                        if (target != null) {
+                            if (isInAppHost(target.getHost())) {
+                                webView.loadUrl(target.toString());
+                            } else {
+                                openExternalUri(target);
+                            }
+                        }
+                        v.destroy();
+                        return true;
+                    }
+                });
+                WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
+                transport.setWebView(tempWebView);
+                resultMsg.sendToTarget();
+                return true;
+            }
+
+            @Override
             public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> filePathCallback, FileChooserParams fileChooserParams) {
                 if (fileUploadCallback != null) {
                     fileUploadCallback.onReceiveValue(null);
@@ -326,7 +658,7 @@ public class MainActivity extends AppCompatActivity {
 
                 Intent intent = fileChooserParams.createIntent();
                 try {
-                    startActivityForResult(intent, FILE_CHOOSER_REQUEST_CODE);
+                    fileChooserLauncher.launch(intent);
                 } catch (Exception e) {
                     fileUploadCallback = null;
                     return false;
@@ -366,10 +698,9 @@ public class MainActivity extends AppCompatActivity {
             notifyWebGoogleSignInError("Google Sign-In is not configured in google-services.json yet (missing default_web_client_id).");
             return;
         }
-        // Clear previous cached selection so Android always presents the clean 1-tap account picker
         client.signOut().addOnCompleteListener(this, task -> {
             Intent signInIntent = client.getSignInIntent();
-            startActivityForResult(signInIntent, GOOGLE_SIGN_IN_REQUEST_CODE);
+            googleSignInLauncher.launch(signInIntent);
         });
     }
 
@@ -423,68 +754,4 @@ public class MainActivity extends AppCompatActivity {
         }
         return super.onOptionsItemSelected(item);
     }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-
-        if (requestCode == FILE_CHOOSER_REQUEST_CODE) {
-            if (fileUploadCallback != null) {
-                Uri[] results = null;
-                if (resultCode == RESULT_OK && data != null) {
-                    if (data.getDataString() != null) {
-                        results = new Uri[]{Uri.parse(data.getDataString())};
-                    } else if (data.getClipData() != null) {
-                        final int count = data.getClipData().getItemCount();
-                        results = new Uri[count];
-                        for (int i = 0; i < count; i++) {
-                            results[i] = data.getClipData().getItemAt(i).getUri();
-                        }
-                    }
-                }
-                fileUploadCallback.onReceiveValue(results);
-                fileUploadCallback = null;
-            }
-        } else if (requestCode == GOOGLE_SIGN_IN_REQUEST_CODE) {
-            Task<GoogleSignInAccount> task = GoogleSignIn.getSignedInAccountFromIntent(data);
-            try {
-                GoogleSignInAccount account = task.getResult(ApiException.class);
-                String idToken = account != null ? account.getIdToken() : null;
-                if (idToken != null && !idToken.isEmpty()) {
-                    Log.d(TAG, "Native Google Sign-In succeeded for: " + account.getEmail());
-                    notifyWebGoogleIdToken(idToken);
-                } else {
-                    notifyWebGoogleSignInError("Could not retrieve Google ID token. Please try again.");
-                }
-            } catch (ApiException e) {
-                Log.w(TAG, "Native Google Sign-In failed/cancelled, code=" + e.getStatusCode(), e);
-                if (e.getStatusCode() == 12501) {
-                    // User cancelled account picker
-                    notifyWebGoogleSignInError("");
-                } else {
-                    notifyWebGoogleSignInError("Google Sign-In failed (code " + e.getStatusCode() + ").");
-                }
-            }
-        } else if (requestCode == StickerPackManager.ADD_PACK_REQUEST_CODE) {
-            if (resultCode == RESULT_OK) {
-                Toast.makeText(this, "🎉 Sticker Pack successfully added to WhatsApp!", Toast.LENGTH_LONG).show();
-            } else if (resultCode == RESULT_CANCELED && data != null) {
-                String validationError = data.getStringExtra("validation_error");
-                if (validationError != null) {
-                    Log.e(TAG, "WhatsApp validation error: " + validationError);
-                    Toast.makeText(this, "WhatsApp error: " + validationError, Toast.LENGTH_LONG).show();
-                }
-            }
-        }
-    }
-
-    @Override
-    public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
-        } else {
-            super.onBackPressed();
-        }
-    }
 }
-

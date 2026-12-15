@@ -20,6 +20,8 @@ document.addEventListener('DOMContentLoaded', () => {
     fitMode: 'fit', // 'fit' | 'crop'
     loopMode: 'normal', // 'normal' | 'reverse' | 'boomerang'
     borderStyle: 'none', // 'none' | 'white' | 'rounded' | 'circle'
+    includeSound: false, // Pro WhatsApp sticker sound (.opus)
+    customSoundFile: null,
     lastResult: null,
     currentStickerBlob: null
   };
@@ -999,6 +1001,18 @@ document.addEventListener('DOMContentLoaded', () => {
       sourceVideoDirect.addEventListener('loadedmetadata', onMeta);
     }
 
+    if (typeof resultStickerAudio !== 'undefined' && resultStickerAudio) {
+      try { resultStickerAudio.pause(); } catch (e) {}
+    }
+
+    // Sync Studio preview audio button visibility & mute state
+    if (typeof updateStudioSoundPreviewUI === 'function') {
+      if (state.includeSound && !state.customSoundFile && window.TwitPro && window.TwitPro.isPro() && !isGifOrImg) {
+        sourceVideoDirect.muted = false;
+      }
+      updateStudioSoundPreviewUI();
+    }
+
     // Show Studio Section
     studioSection.classList.remove('hidden');
     resultSection.classList.add('hidden');
@@ -1156,6 +1170,145 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  // Pro Sticker Sound Controls (WhatsApp Audio Stickers)
+  const proSoundOptions = document.getElementById('proSoundOptions');
+  const proSoundFileInput = document.getElementById('proSoundFileInput');
+  const proSoundSourceLabel = document.getElementById('proSoundSourceLabel');
+  const proClearSoundFileBtn = document.getElementById('proClearSoundFileBtn');
+  const studioSoundPreviewBtn = document.getElementById('studioSoundPreviewBtn');
+  const studioSoundPreviewLabel = document.getElementById('studioSoundPreviewLabel');
+
+  function updateStudioSoundPreviewUI() {
+    if (!studioSoundPreviewBtn || !sourceVideoDirect) return;
+    const isVideoVisible = !sourceVideoDirect.classList.contains('hidden');
+    if (!isVideoVisible) {
+      studioSoundPreviewBtn.classList.add('hidden');
+      return;
+    }
+    studioSoundPreviewBtn.classList.remove('hidden');
+    const isMuted = sourceVideoDirect.muted;
+    if (studioSoundPreviewLabel) {
+      studioSoundPreviewLabel.textContent = isMuted ? 'Muted' : 'Sound On';
+    }
+    const iconEl = document.getElementById('studioSoundPreviewIcon');
+    if (iconEl) {
+      iconEl.setAttribute('data-lucide', isMuted ? 'volume-x' : 'volume-2');
+      if (window.lucide) window.lucide.createIcons();
+    }
+  }
+
+  function resetSoundSelection() {
+    state.includeSound = false;
+    state.customSoundFile = null;
+    if (proSoundFileInput) proSoundFileInput.value = '';
+    if (proSoundOptions) proSoundOptions.classList.add('hidden');
+    if (proClearSoundFileBtn) proClearSoundFileBtn.classList.add('hidden');
+    if (proSoundSourceLabel) proSoundSourceLabel.textContent = 'Using original video audio (trimmed to clip)';
+    document.querySelectorAll('.sound-mode-btn').forEach(b => {
+      const isOff = b.dataset.sound === 'off';
+      b.classList.toggle('bg-slate-800', isOff);
+      b.classList.toggle('text-white', isOff);
+      b.classList.toggle('font-semibold', isOff);
+      b.classList.toggle('text-slate-400', !isOff);
+    });
+    if (sourceVideoDirect) {
+      sourceVideoDirect.muted = true;
+      updateStudioSoundPreviewUI();
+    }
+  }
+
+  if (window.TwitPro && typeof window.TwitPro.onChange === 'function') {
+    window.TwitPro.onChange((pState) => {
+      if (!pState.isPro && state.includeSound) {
+        resetSoundSelection();
+      }
+    });
+  }
+
+  if (studioSoundPreviewBtn && sourceVideoDirect) {
+    studioSoundPreviewBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!(window.TwitPro && window.TwitPro.isPro()) && sourceVideoDirect.muted) {
+        if (window.TwitPro) {
+          window.TwitPro.openUpgradeModal('Stickers with sound require TwitSticker Pro.');
+        }
+        return;
+      }
+      sourceVideoDirect.muted = !sourceVideoDirect.muted;
+      if (!sourceVideoDirect.muted && sourceVideoDirect.paused) {
+        sourceVideoDirect.play().catch(() => {});
+      }
+      updateStudioSoundPreviewUI();
+    });
+  }
+
+  document.querySelectorAll('.sound-mode-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (btn.dataset.proFeature === 'true' && !(window.TwitPro && window.TwitPro.isPro())) {
+        if (window.TwitPro) {
+          window.TwitPro.openUpgradeModal('Stickers with sound (WhatsApp audio stickers) require TwitSticker Pro.');
+        }
+        return;
+      }
+      document.querySelectorAll('.sound-mode-btn').forEach(b => {
+        b.classList.remove('bg-slate-800', 'text-white', 'font-semibold');
+        b.classList.add('text-slate-400');
+      });
+      btn.classList.add('bg-slate-800', 'text-white', 'font-semibold');
+      btn.classList.remove('text-slate-400');
+
+      const enabled = btn.dataset.sound === 'on';
+      state.includeSound = enabled;
+      if (proSoundOptions) {
+        proSoundOptions.classList.toggle('hidden', !enabled);
+      }
+      if (sourceVideoDirect && !sourceVideoDirect.classList.contains('hidden')) {
+        sourceVideoDirect.muted = !enabled || Boolean(state.customSoundFile);
+        updateStudioSoundPreviewUI();
+      }
+    });
+  });
+
+  if (proSoundFileInput) {
+    proSoundFileInput.addEventListener('change', (e) => {
+      if (!(window.TwitPro && window.TwitPro.isPro())) {
+        e.target.value = '';
+        if (window.TwitPro) {
+          window.TwitPro.openUpgradeModal('Custom audio for stickers requires TwitSticker Pro.');
+        }
+        return;
+      }
+      const picked = e.target.files && e.target.files[0];
+      if (!picked) return;
+      state.customSoundFile = picked;
+      if (proSoundSourceLabel) {
+        proSoundSourceLabel.textContent = `Custom audio: ${picked.name}`;
+      }
+      if (proClearSoundFileBtn) {
+        proClearSoundFileBtn.classList.remove('hidden');
+      }
+      if (sourceVideoDirect) {
+        sourceVideoDirect.muted = true;
+        updateStudioSoundPreviewUI();
+      }
+    });
+  }
+
+  if (proClearSoundFileBtn) {
+    proClearSoundFileBtn.addEventListener('click', () => {
+      state.customSoundFile = null;
+      if (proSoundFileInput) proSoundFileInput.value = '';
+      if (proSoundSourceLabel) {
+        proSoundSourceLabel.textContent = 'Using original video audio (trimmed to clip)';
+      }
+      proClearSoundFileBtn.classList.add('hidden');
+      if (sourceVideoDirect && state.includeSound && !sourceVideoDirect.classList.contains('hidden')) {
+        sourceVideoDirect.muted = false;
+        updateStudioSoundPreviewUI();
+      }
+    });
+  }
+
   // Background Theme Switcher for Generated Sticker Preview in Result Section
   if (bgCheckerBtn) {
     bgCheckerBtn.addEventListener('click', () => {
@@ -1216,6 +1369,12 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   resetMediaBtn.addEventListener('click', () => {
+    if (resultStickerAudio) {
+      try { resultStickerAudio.pause(); } catch (e) {}
+    }
+    if (sourceVideoDirect) {
+      try { sourceVideoDirect.pause(); } catch (e) {}
+    }
     studioSection.classList.add('hidden');
     resultSection.classList.add('hidden');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1381,7 +1540,8 @@ document.addEventListener('DOMContentLoaded', () => {
         state.currentSourceType === 'file' &&
         state.localFile &&
         state.localFile.type.startsWith('video/') &&
-        state.localFile.size > CLIENT_PRETRIM_THRESHOLD_BYTES
+        state.localFile.size > CLIENT_PRETRIM_THRESHOLD_BYTES &&
+        !(state.includeSound && !state.customSoundFile)
       ) {
         const sizeMb = (state.localFile.size / (1024 * 1024)).toFixed(1);
         if (progressStatusText) {
@@ -1410,6 +1570,10 @@ document.addEventListener('DOMContentLoaded', () => {
       formData.append('speed', state.speed || 1.0);
       formData.append('loopMode', state.loopMode || 'normal');
       formData.append('borderStyle', state.borderStyle || 'none');
+      formData.append('includeSound', state.includeSound ? 'true' : 'false');
+      if (state.includeSound && state.customSoundFile) {
+        formData.append('soundFile', state.customSoundFile);
+      }
 
       const overlayTextEl = document.getElementById('proOverlayText');
       const textPosEl = document.getElementById('proTextPosition');
@@ -1499,9 +1663,89 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   const downloadStickerBtnMobile = document.getElementById('downloadStickerBtnMobile');
+  const resultStickerAudio = document.getElementById('resultStickerAudio');
+  const resultSoundToggleBtn = document.getElementById('resultSoundToggleBtn');
+  const resultSoundToggleText = document.getElementById('resultSoundToggleText');
+  const resultSoundBadge = document.getElementById('resultSoundBadge');
+  const resultSoundBadgeText = document.getElementById('resultSoundBadgeText');
+  const downloadSoundBtn = document.getElementById('downloadSoundBtn');
+
+  function updateResultSoundUI(isPlaying) {
+    if (!resultSoundToggleBtn) return;
+    if (resultSoundToggleText) {
+      resultSoundToggleText.textContent = isPlaying ? 'Playing Sound' : 'Tap for Sound';
+    }
+    const iconEl = document.getElementById('resultSoundToggleIcon');
+    if (iconEl) {
+      iconEl.setAttribute('data-lucide', isPlaying ? 'volume-2' : 'volume-x');
+      if (window.lucide) window.lucide.createIcons();
+    }
+    resultSoundToggleBtn.classList.toggle('bg-amber-500', isPlaying);
+    resultSoundToggleBtn.classList.toggle('text-slate-950', isPlaying);
+    resultSoundToggleBtn.classList.toggle('bg-black/75', !isPlaying);
+    resultSoundToggleBtn.classList.toggle('text-amber-300', !isPlaying);
+  }
+
+  function toggleResultStickerSound() {
+    if (!resultStickerAudio || !state.lastResult || !state.lastResult.hasSound) return;
+    if (resultStickerAudio.paused) {
+      resultStickerAudio.currentTime = 0;
+      resultStickerAudio.play().then(() => updateResultSoundUI(true)).catch(err => {
+        console.warn('Audio playback notice:', err);
+      });
+    } else {
+      resultStickerAudio.pause();
+      updateResultSoundUI(false);
+    }
+  }
+
+  if (resultSoundToggleBtn) {
+    resultSoundToggleBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleResultStickerSound();
+    });
+  }
+  if (previewContainer) {
+    previewContainer.addEventListener('click', () => {
+      if (state.lastResult && state.lastResult.hasSound) {
+        toggleResultStickerSound();
+      }
+    });
+  }
 
   function displayResult(result) {
     if (!result) return;
+
+    // Reset previous sound playback
+    if (resultStickerAudio) {
+      try { resultStickerAudio.pause(); } catch (e) {}
+      resultStickerAudio.removeAttribute('src');
+    }
+    updateResultSoundUI(false);
+
+    if (result.hasSound && result.soundUrl) {
+      if (resultStickerAudio) {
+        resultStickerAudio.src = `${result.soundUrl}?t=${Date.now()}`;
+      }
+      if (resultSoundToggleBtn) resultSoundToggleBtn.classList.remove('hidden');
+      if (resultSoundBadge) resultSoundBadge.classList.remove('hidden');
+      if (resultSoundBadgeText) {
+        resultSoundBadgeText.textContent = result.soundSizeKb
+          ? `Sound Sticker Ready (${result.soundSizeKb} KB .opus)`
+          : 'Sound Sticker Ready (.opus)';
+      }
+      if (downloadSoundBtn) {
+        downloadSoundBtn.href = result.soundDownloadUrl || result.soundUrl;
+        downloadSoundBtn.setAttribute('download', `sticker-sound-${result.stickerId.slice(0, 8)}.opus`);
+      }
+    } else {
+      if (resultSoundToggleBtn) resultSoundToggleBtn.classList.add('hidden');
+      if (resultSoundBadge) resultSoundBadge.classList.add('hidden');
+      if (result.soundSkippedReason && window.TwitPro && window.TwitPro.isPro()) {
+        // Non-blocking feedback when Pro user enabled sound on silent media
+        console.info('[TwitSticker Sound]', result.soundSkippedReason);
+      }
+    }
 
     // Prefetch WebP blob into memory so mobile user gestures never time out on share
     state.currentStickerBlob = null;
@@ -1561,14 +1805,28 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
     // Auto-sync into Android native pack in background so it's instantly available in the pack
-    if (window.TwitStickerNative && window.TwitStickerNative.importStickerToPack) {
-      window.TwitStickerNative.importStickerToPack(
-        result.stickerId,
-        result.metadata?.packName || 'TwitSticker',
-        result.metadata?.author || 'gifsticker.site',
-        resolveFullStickerUrl(result.url),
-        JSON.stringify(result.metadata?.emojis || ['🔥', '✨'])
-      );
+    if (window.TwitStickerNative) {
+      const fullImg = resolveFullStickerUrl(result.url);
+      const emojisJson = JSON.stringify(result.metadata?.emojis || ['🔥', '✨']);
+      const fullSnd = (result.hasSound && result.soundUrl) ? resolveFullStickerUrl(result.soundUrl) : '';
+      if (fullSnd && window.TwitStickerNative.importStickerToPackWithSound) {
+        window.TwitStickerNative.importStickerToPackWithSound(
+          result.stickerId,
+          result.metadata?.packName || 'TwitSticker',
+          result.metadata?.author || 'gifsticker.site',
+          fullImg,
+          emojisJson,
+          fullSnd
+        );
+      } else if (window.TwitStickerNative.importStickerToPack) {
+        window.TwitStickerNative.importStickerToPack(
+          result.stickerId,
+          result.metadata?.packName || 'TwitSticker',
+          result.metadata?.author || 'gifsticker.site',
+          fullImg,
+          emojisJson
+        );
+      }
     }
 
     // Auto-select Mobile tab if on Android or mobile device, or Web tab on Desktop
@@ -2119,6 +2377,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const author = state.lastResult.metadata?.author || 'gifsticker.site';
     const stickerUrl = state.lastResult.url;
     const fullStickerUrl = resolveFullStickerUrl(stickerUrl);
+    const fullSoundUrl = (state.lastResult.hasSound && state.lastResult.soundUrl)
+      ? resolveFullStickerUrl(state.lastResult.soundUrl)
+      : '';
     const emojis = state.lastResult.metadata?.emojis || ['🔥', '✨'];
 
     const isNative = !!(window.TwitStickerNative && window.TwitStickerNative.addStickerToWhatsApp);
@@ -2127,7 +2388,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     trackEvent('add_to_whatsapp', {
       method: isNative ? 'native_android' : (isAndroidBrowser ? 'android_browser_bridge' : 'desktop_or_ios_browser'),
-      sticker_id: stickerId
+      sticker_id: stickerId,
+      has_sound: Boolean(fullSoundUrl)
     });
 
     const allButtons = document.querySelectorAll('.save-open-wa-btn');
@@ -2139,13 +2401,24 @@ document.addEventListener('DOMContentLoaded', () => {
       allBtnTexts.forEach(t => { t.textContent = 'Adding to WhatsApp...'; });
       allButtons.forEach(b => b.classList.add('opacity-80', 'pointer-events-none'));
 
-      window.TwitStickerNative.addStickerToWhatsApp(
-        stickerId,
-        packName,
-        author,
-        fullStickerUrl,
-        JSON.stringify(emojis)
-      );
+      if (fullSoundUrl && window.TwitStickerNative.addStickerToWhatsAppWithSound) {
+        window.TwitStickerNative.addStickerToWhatsAppWithSound(
+          stickerId,
+          packName,
+          author,
+          fullStickerUrl,
+          JSON.stringify(emojis),
+          fullSoundUrl
+        );
+      } else {
+        window.TwitStickerNative.addStickerToWhatsApp(
+          stickerId,
+          packName,
+          author,
+          fullStickerUrl,
+          JSON.stringify(emojis)
+        );
+      }
 
       setTimeout(() => {
         allBtnTexts.forEach(t => { t.textContent = 'Added to WhatsApp!'; });
@@ -2164,7 +2437,10 @@ document.addEventListener('DOMContentLoaded', () => {
       allBtnTexts.forEach(t => { t.textContent = 'Adding Sticker Pack to WhatsApp...'; });
       allButtons.forEach(b => b.classList.add('opacity-80', 'pointer-events-none'));
 
-      const deepLink = `twitsticker://add?stickerId=${encodeURIComponent(stickerId)}&url=${encodeURIComponent(fullStickerUrl)}&packName=${encodeURIComponent(packName)}&author=${encodeURIComponent(author)}&emojis=${encodeURIComponent(JSON.stringify(emojis))}`;
+      let deepLink = `twitsticker://add?stickerId=${encodeURIComponent(stickerId)}&url=${encodeURIComponent(fullStickerUrl)}&packName=${encodeURIComponent(packName)}&author=${encodeURIComponent(author)}&emojis=${encodeURIComponent(JSON.stringify(emojis))}`;
+      if (fullSoundUrl) {
+        deepLink += `&soundUrl=${encodeURIComponent(fullSoundUrl)}`;
+      }
 
       let appLaunched = false;
       const onVisChange = () => {
@@ -2255,13 +2531,20 @@ document.addEventListener('DOMContentLoaded', () => {
         const params = new URLSearchParams(qIndex !== -1 ? sharedUrl.slice(qIndex) : '');
         const sId = params.get('stickerId') || ('sticker_' + Date.now());
         const sUrl = params.get('url');
+        const sSoundUrl = params.get('soundUrl');
         const pName = params.get('packName') || 'TwitSticker';
         const pAuthor = params.get('author') || 'gifsticker.site';
         const pEmojis = params.get('emojis') || '["🔥","✨"]';
 
-        if (sUrl && window.TwitStickerNative && window.TwitStickerNative.addStickerToWhatsApp) {
-          window.TwitStickerNative.addStickerToWhatsApp(sId, pName, pAuthor, sUrl, pEmojis);
-          return;
+        if (sUrl && window.TwitStickerNative) {
+          if (sSoundUrl && window.TwitStickerNative.addStickerToWhatsAppWithSound) {
+            window.TwitStickerNative.addStickerToWhatsAppWithSound(sId, pName, pAuthor, sUrl, pEmojis, sSoundUrl);
+            return;
+          }
+          if (window.TwitStickerNative.addStickerToWhatsApp) {
+            window.TwitStickerNative.addStickerToWhatsApp(sId, pName, pAuthor, sUrl, pEmojis);
+            return;
+          }
         }
       } catch (e) {
         console.error('Failed to handle twitsticker://add deep link:', e);

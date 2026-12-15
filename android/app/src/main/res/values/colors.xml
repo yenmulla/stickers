@@ -5,5 +5,6 @@
     <color name="accent">#1DA1F2</color>
     <color name="background_dark">#0b0e14</color>
     <color name="surface_dark">#0f172a</color>
+    <color name="ic_launcher_background">#0b0e14</color>
 </resources>
 
