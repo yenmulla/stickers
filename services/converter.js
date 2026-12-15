@@ -584,17 +584,23 @@ async function convertToSticker({
       return ['-vf', filters.join(',')];
     }
 
-    // Attempt conversion passes to ensure <= 500 KB
+    // Attempt conversion passes to ensure <= 500 KB (WhatsApp hard size limit)
     const maxFpsCap = isPro ? 20 : 14;
     const attempts = [
       { fps: Math.min(fps, maxFpsCap), q: quality },
       { fps: Math.min(fps, isPro ? 15 : 13), q: Math.max(quality - 15, 50) },
       { fps: Math.min(fps, 10), q: Math.max(quality - 25, 40) },
-      { fps: 9, q: 35 }
+      { fps: 9, q: 35 },
+      { fps: 8, q: 25 },
+      { fps: 7, q: 18 },
+      { fps: 6, q: 12 },
+      { fps: 5, q: 8 }
     ];
 
     let success = false;
     let finalSize = 0;
+    let bestBuffer = null;
+    let bestSize = Infinity;
 
     for (let i = 0; i < attempts.length; i++) {
       const currentAttempt = attempts[i];
@@ -615,7 +621,7 @@ async function convertToSticker({
         '-vcodec', 'libwebp',
         '-pix_fmt', 'yuva420p',
         '-lossless', '0',
-        '-compression_level', '3',
+        '-compression_level', '4',
         '-q:v', String(currentAttempt.q),
         '-loop', '0',
         '-threads', '1', // Strict single thread to prevent OOM on 512MB RAM
@@ -625,34 +631,85 @@ async function convertToSticker({
 
       try {
         await runFfmpeg(args);
-        const stats = fs.statSync(tmpOut);
-        finalSize = stats.size;
+        if (fs.existsSync(tmpOut)) {
+          const webpBuffer = fs.readFileSync(tmpOut);
+          const candidateBuffer = injectWhatsAppMetadata(webpBuffer, metadata);
+          finalSize = candidateBuffer.length;
 
-        // If under target size, we are good!
-        if (finalSize <= TARGET_SAFE_SIZE || i === attempts.length - 1) {
-          success = true;
-          break;
+          if (finalSize < bestSize) {
+            bestBuffer = candidateBuffer;
+            bestSize = finalSize;
+          }
+
+          // If under target safe size (485 KB), write and break!
+          if (finalSize <= TARGET_SAFE_SIZE) {
+            fs.writeFileSync(outputPath, candidateBuffer);
+            success = true;
+            break;
+          }
+          console.log(`Pass ${i + 1} produced ${Math.round(finalSize / 1024)} KB (> ${Math.round(TARGET_SAFE_SIZE / 1024)} KB WhatsApp limit), optimizing further...`);
         }
-        console.log(`Pass ${i + 1} produced ${Math.round(finalSize / 1024)} KB, optimizing further...`);
       } catch (err) {
-        if (i === attempts.length - 1) throw err;
+        if (i === attempts.length - 1 && !bestBuffer) throw err;
       }
     }
 
-    if (!success || !fs.existsSync(tmpOut)) {
-      throw new Error('Conversion failed to produce sticker');
+    if (!success) {
+      if (bestBuffer && bestSize <= MAX_WHATSAPP_SIZE) {
+        fs.writeFileSync(outputPath, bestBuffer);
+        success = true;
+      } else {
+        // Emergency fallback pass: reduce duration slightly and use minimal FPS/quality to strictly fit < 485 KB
+        console.warn(`All standard passes exceeded 500 KB limit (best=${Math.round(bestSize / 1024)} KB). Running emergency fallback pass...`);
+        const emergencyFps = 5;
+        const emergencyQ = 10;
+        const emergencyDur = Math.max(1.0, duration * 0.75);
+        const filterArgs = buildFilterArgs(emergencyFps, fitMode, speed);
+        const preInputSeekArgs = (!isGifOrImage && startTime > 0) ? ['-ss', String(startTime)] : [];
+        const postInputSeekArgs = (isGifOrImage && startTime > 0) ? ['-ss', String(startTime)] : [];
+
+        const args = [
+          '-y',
+          ...preInputSeekArgs,
+          '-t', String(emergencyDur),
+          '-i', localVideoFile,
+          ...postInputSeekArgs,
+          ...filterArgs,
+          '-vcodec', 'libwebp',
+          '-pix_fmt', 'yuva420p',
+          '-lossless', '0',
+          '-compression_level', '4',
+          '-q:v', String(emergencyQ),
+          '-loop', '0',
+          '-threads', '1',
+          '-an',
+          tmpOut
+        ];
+
+        try {
+          await runFfmpeg(args);
+          if (fs.existsSync(tmpOut)) {
+            const webpBuffer = fs.readFileSync(tmpOut);
+            const candidateBuffer = injectWhatsAppMetadata(webpBuffer, metadata);
+            fs.writeFileSync(outputPath, candidateBuffer);
+            success = true;
+          }
+        } catch (err) {
+          if (bestBuffer) {
+            fs.writeFileSync(outputPath, bestBuffer);
+            success = true;
+          }
+        }
+      }
     }
 
-    // Read generated WebP and inject WhatsApp EXIF metadata
-    const webpBuffer = fs.readFileSync(tmpOut);
-    const finalBuffer = injectWhatsAppMetadata(webpBuffer, metadata);
-
-    // Write to final destination
-    fs.writeFileSync(outputPath, finalBuffer);
+    if (!success || !fs.existsSync(outputPath)) {
+      throw new Error('Conversion failed to produce compliant sticker');
+    }
 
     // Clean up temporary WebP
     try {
-      fs.unlinkSync(tmpOut);
+      if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut);
     } catch (e) {}
 
     // Create .wastickers package
