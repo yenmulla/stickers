@@ -121,7 +121,10 @@ public class StickerContentProvider extends ContentProvider {
             IMAGE_DATA_VERSION,
             AVOID_CACHE,
             ANIMATED_STICKER_PACK,
-            // Aliases for compatibility
+            // Aliases & Sound flags for compatibility
+            "has_sound_stickers",
+            "sound_sticker_pack",
+            "sticker_pack_has_sound",
             "ios_app_store_link",
             "publisher_email",
             "publisher_website",
@@ -132,6 +135,16 @@ public class StickerContentProvider extends ContentProvider {
         });
 
         for (StickerPack pack : stickerPackList) {
+            boolean packHasSound = false;
+            if (pack.stickers != null) {
+                for (Sticker s : pack.stickers) {
+                    if (s.soundFileName != null && !s.soundFileName.isEmpty()) {
+                        packHasSound = true;
+                        break;
+                    }
+                }
+            }
+
             MatrixCursor.RowBuilder builder = cursor.newRow();
             builder.add(pack.identifier);
             builder.add(pack.name);
@@ -147,7 +160,10 @@ public class StickerContentProvider extends ContentProvider {
             builder.add(pack.avoidCache ? 1 : 0);
             builder.add(pack.animatedStickerPack ? 1 : 0);
 
-            // Aliases
+            // Aliases & Sound flags
+            builder.add(packHasSound ? 1 : 0);
+            builder.add(packHasSound ? 1 : 0);
+            builder.add(packHasSound ? 1 : 0);
             builder.add(pack.iosAppStoreLink != null ? pack.iosAppStoreLink : "");
             builder.add(pack.publisherEmail != null ? pack.publisherEmail : "");
             builder.add(pack.publisherWebsite != null ? pack.publisherWebsite : "");
@@ -189,7 +205,11 @@ public class StickerContentProvider extends ContentProvider {
             STICKER_FILE_NAME_IN_QUERY,
             STICKER_FILE_EMOJI_IN_QUERY,
             STICKER_FILE_ACCESSIBILITY_TEXT_IN_QUERY,
-            STICKER_SOUND_FILE_NAME_IN_QUERY
+            STICKER_SOUND_FILE_NAME_IN_QUERY,
+            "sound_file_name",
+            "sticker_sound",
+            "sticker_sound_file",
+            "sound"
         });
 
         List<StickerPack> packs = packManager.getPacks();
@@ -216,6 +236,10 @@ public class StickerContentProvider extends ContentProvider {
                     sticker.imageFileName,
                     emojiCsv,
                     sticker.accessibilityText != null ? sticker.accessibilityText : "",
+                    soundFile,
+                    soundFile,
+                    soundFile,
+                    soundFile,
                     soundFile
                 });
             }
