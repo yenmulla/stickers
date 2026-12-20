@@ -6,7 +6,8 @@
     "start": "node server.js",
     "dev": "node server.js",
     "samples": "node generate-samples.js",
-    "test": "node test-exif.js && node test-sound.js && node test-server-integration.js"
+    "test": "node test-exif.js && node test-sound.js && node test-server-integration.js",
+    "build:css": "tailwindcss --content \"./public/*.html,./public/*.js,./services/seoPages.js\" -o public/utilities.css --minify"
   },
   "keywords": [],
   "author": "",
@@ -22,5 +23,8 @@
     "multer": "^2.5.0",
     "sharp": "^0.35.5",
     "twitter-downloader": "^1.1.8"
+  },
+  "devDependencies": {
+    "tailwindcss": "^3.4.19"
   }
 }

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 270" fill="none">
+  <defs>
+    <path id="heart" d="M0 47C-9 40-56 15-56-16C-56-48-18-56 0-31C20-57 56-47 56-16C56 15 10 40 0 47Z"/>
+    <path id="spark" d="M0-21Q3-3 17 0Q3 3 0 21Q-3 3-17 0Q-3-3 0-21"/>
+    <path id="bolt" d="M21-61L-44 6Q-51 14-40 15L-7 15L-21 61L47-8Q52-15 42-16H9Z"/>
+  </defs>
+  <g stroke="#46695f" stroke-width="2" stroke-dasharray="5 8">
+    <ellipse cx="209" cy="136" rx="199" ry="87" transform="rotate(-19 209 136)"/>
+  </g>
+  <g stroke="#101720" stroke-width="7" stroke-linejoin="round" stroke-linecap="round">
+    <g transform="translate(200 137) rotate(-14)">
+      <circle cy="6" r="100" fill="#fff" stroke="#fff" stroke-width="17"/>
+      <circle cy="6" r="100" fill="#159766"/>
+      <circle r="100" fill="#54f3a2"/>
+      <path d="M-74-33Q-60-68-25-76" stroke="white" stroke-width="10"/>
+      <ellipse cx="-32" cy="-20" rx="10" ry="22" fill="#101720"/>
+      <path d="M15-11Q30-40 48-15" stroke-width="11"/>
+      <path d="M-55 13Q-4 36 56 10C44 83-37 85-55 13Z" fill="#101720"/>
+      <path d="M-28 48Q-6 28 27 47Q0 72-28 48" fill="#ff7897" stroke="none"/>
+    </g>
+    <g transform="translate(310 69) rotate(15)">
+      <use href="#heart" stroke="#fff" stroke-width="21"/>
+      <use href="#heart" fill="#ff658a"/>
+      <path d="M-40-16Q-38-31-24-29" stroke="white"/>
+    </g>
+    <g transform="translate(90 185) rotate(-10)">
+      <use href="#bolt" stroke="#fff" stroke-width="23"/>
+      <use href="#bolt" fill="#ffd456"/>
+    </g>
+    <path d="M68 91L50 82M90 72L82 51M330 159L353 150M332 179L355 185" stroke="#a695ff"/>
+  </g>
+  <use href="#spark" x="134" y="28" fill="#ffd456"/>
+  <use href="#spark" x="319" y="225" fill="#fff"/>
+  <use href="#spark" x="382" y="122" fill="#54f3a2"/>
+</svg>

@@ -193,3 +193,90 @@ button:active, a:active {
 .btn-pulse-glow {
   animation: pulseGlow 2.5s infinite;
 }
+
+/* Landing page */
+body {
+  background: radial-gradient(ellipse 630px 390px at 71% 240px, #10332f88, transparent), #090e16;
+  font-family: Inter, system-ui, sans-serif;
+}
+body > main { max-width: 1080px; }
+body > header { background: #0a1019f5; }
+:where(a, button, summary, [role="button"]):focus-visible {
+  outline: 3px solid #69efae;
+  outline-offset: 3px;
+}
+.skip-editor { position: fixed; top: -100px; left: 1rem; z-index: 100; padding: 12px; background: #162231; }
+.skip-editor:focus { top: 1rem; }
+.studio-nav { display: none; }
+@media (min-width: 1024px) {
+  .studio-nav { display: flex; gap: 22px; padding-right: 18px; font-size: 14px; color: #c2cedd; }
+}
+.studio-nav a:hover, .studio-section a:hover { text-decoration: underline; }
+.studio-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 22px 0 38px;
+}
+.studio-hero img { width: 38%; height: auto; filter: drop-shadow(0 12px 10px #0003); }
+.studio-hero h1, .studio-section h2 {
+  font: 800 clamp(36px, 5.3vw, 64px)/1.04 Outfit, system-ui, sans-serif;
+  letter-spacing: -.045em;
+  color: #f8fafc;
+}
+.studio-hero h1 span { display: block; color: #54efa3; }
+.studio-hero p { max-width: 510px; margin: 18px 0; font-size: 17px; line-height: 1.6; color: #bac8d8; }
+.apk-link {
+  display: inline-flex; align-items: center; gap: 9px; border: 1px solid #346454;
+  background: #102c26; padding: 11px 17px; color: #77f4b3; border-radius: 12px;
+  font-size: 14px; font-weight: 600;
+}
+.apk-link:hover { background: #1b4537; }
+.apk-link svg { width: 17px; height: 17px; }
+#maker, .studio-section { scroll-margin-top: 86px; }
+#maker {
+  background: #121c2b;
+  border: 1px solid #304055;
+  border-radius: 22px;
+  box-shadow: 0 18px 42px #0003;
+}
+#maker > .grid { background: #0a111d; border-color: #263448; }
+#maker .tab-btn { min-height: 44px; color: #b1bfd0; font-size: 14px; }
+#maker .tab-btn[aria-pressed="true"] { background: #1c3935; color: #69efae; }
+#maker input[type="text"] { background: #0a111d; font-size: 16px; }
+#maker input::placeholder, #maker .text-slate-500 { color: #a0b0c4; }
+#fetchBtn { background: #54efa3; color: #081f18; box-shadow: none; font-size: 16px; }
+#fetchBtn:hover { background: #79f6b8; }
+.studio-section { padding: 36px 0 16px; }
+.studio-section h2 { font-size: clamp(25px, 3vw, 34px); margin-bottom: 24px; letter-spacing: -.03em; }
+.studio-section p { color: #acbdd0; line-height: 1.7; font-size: 15px; }
+#guide ol { display: grid; grid-template-columns: repeat(3,1fr); gap: 32px; counter-reset: step; }
+#guide li { border-top: 1px solid #2b3b4b; padding-top: 18px; }
+#guide li::before { counter-increment: step; content: counter(step,decimal-leading-zero); color: #54efa3; font-weight: 700; font-size: 14px; }
+#guide h3 { font-size: 18px; font-weight: 600; margin: 8px 0; }
+#faq details { border-bottom: 1px solid #263448; }
+#faq summary { display: flex; justify-content: space-between; gap: 20px; padding: 18px 0; cursor: pointer; font-weight: 600; }
+#faq summary::-webkit-details-marker { display: none; }
+#faq summary::after { content: '+'; color: #54efa3; font-size: 22px; line-height: 1; }
+#faq details[open] summary::after { content: '−'; }
+#faq details p { padding-bottom: 20px; max-width: 76ch; }
+#faq a { display: inline-block; margin-top: 24px; color: #69efae; }
+@media (max-width: 700px) {
+  .studio-hero { flex-direction: column-reverse; text-align: center; padding: 0 0 22px; gap: 10px; }
+  .studio-hero img { width: 145px; }
+  .studio-hero h1 { font-size: clamp(29px, 8.5vw, 42px); }
+  .studio-hero p { margin: 12px auto 14px; font-size: 14px; }
+  #maker .tab-btn { font-size: 12px; padding-inline: 2px; }
+  #maker input[type="text"]::placeholder { font-size: 13px; }
+  #guide ol { grid-template-columns: 1fr; gap: 18px; }
+  .studio-section { padding: 18px 6px; }
+}
+@media (max-width: 410px) {
+  #maker .tab-btn svg, #maker form > div > div:first-child { display: none; }
+  #maker input[type="text"] { padding-left: 10px; padding-right: 90px; }
+}
+
+[class*="font-['Outfit']"] { font-family: Outfit, system-ui, sans-serif; }
+#mobileMenuToggleBtn:has(i)::before { content: '☰'; font-size: 18px; }
+.ad-slot-wrapper:has(ins[data-ad-status="unfilled"]) { display: none; }

@@ -418,8 +418,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // ================= TAB MANAGEMENT =================
   function switchTab(activeTab) {
+    document.querySelectorAll("#maker .tab-btn").forEach(btn => btn.setAttribute("aria-pressed", String(btn.id.toLowerCase() === "tab" + activeTab + "btn")));
     [tabLinkBtn, tabDownloadBtn, tabUploadBtn, tabPresetBtn].forEach(btn => {
       if (!btn) return;
+      btn.setAttribute('aria-pressed', String(btn.id.toLowerCase() === 'tab' + activeTab + 'btn'));
       btn.classList.remove('bg-slate-800', 'text-[#25D366]', 'text-sky-400');
       btn.classList.add('text-slate-400');
     });
@@ -735,6 +737,12 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   // ================= FILE UPLOAD =================
+  dropZone.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      fileInput.click();
+    }
+  });
   dropZone.addEventListener('click', () => fileInput.click());
   
   dropZone.addEventListener('dragover', (e) => {
