@@ -3,6 +3,25 @@ plugins {
     id 'com.google.gms.google-services'
 }
 
+def uploadStore = file('twitsticker-upload.jks')
+def uploadPassword = System.getenv('KEYSTORE_PASSWORD') ?: project.findProperty('KEYSTORE_PASSWORD') ?: ''
+def hasUploadPassword = !uploadPassword.trim().isEmpty()
+
+// Validate only when building release artifacts, keeping sync and debug builds independent.
+def checkReleaseSigning = tasks.register('checkReleaseSigning') {
+    doLast {
+        if (!uploadStore.isFile() || !hasUploadPassword) {
+            throw new GradleException('Release signing requires android/app/twitsticker-upload.jks ' +
+                'and a nonblank KEYSTORE_PASSWORD environment variable or Gradle property. ' +
+                'Use assembleDebug for local builds.')
+        }
+    }
+}
+
+tasks.matching { it.name in ['preReleaseBuild', 'packageRelease', 'packageReleaseBundle', 'signReleaseBundle'] }.configureEach {
+    dependsOn checkReleaseSigning
+}
+
 android {
     namespace 'com.twitsticker.app'
     compileSdk 36
@@ -11,8 +30,8 @@ android {
         applicationId "com.twitsticker.app"
         minSdk 24
         targetSdk 37
-        versionCode 6
-        versionName "1.0.5"
+        versionCode 7
+        versionName "1.0.6"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         
@@ -24,26 +43,16 @@ android {
 
     signingConfigs {
         release {
-            def keystoreFile = file('twitsticker-upload.jks')
-            def pass = System.getenv('KEYSTORE_PASSWORD') ?: project.findProperty('KEYSTORE_PASSWORD') ?: ''
-            if (keystoreFile.exists() && !pass.isEmpty()) {
-                storeFile keystoreFile
-                storePassword pass
-                keyAlias System.getenv('KEY_ALIAS') ?: project.findProperty('KEY_ALIAS') ?: 'twitsticker'
-                keyPassword System.getenv('KEY_PASSWORD') ?: project.findProperty('KEY_PASSWORD') ?: pass
-            }
+            storeFile uploadStore
+            storePassword uploadPassword
+            keyAlias System.getenv('KEY_ALIAS') ?: project.findProperty('KEY_ALIAS') ?: 'twitsticker'
+            keyPassword System.getenv('KEY_PASSWORD') ?: project.findProperty('KEY_PASSWORD') ?: uploadPassword
         }
     }
 
     buildTypes {
         release {
-            def keystoreFile = file('twitsticker-upload.jks')
-            def pass = System.getenv('KEYSTORE_PASSWORD') ?: project.findProperty('KEYSTORE_PASSWORD') ?: ''
-            if (keystoreFile.exists() && !pass.isEmpty()) {
-                signingConfig signingConfigs.release
-            } else {
-                signingConfig signingConfigs.debug
-            }
+            signingConfig signingConfigs.release
             minifyEnabled true
             shrinkResources false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
