@@ -71,7 +71,8 @@ import java.util.regex.Pattern;
 
 public class MainActivity extends AppCompatActivity {
     private static final String TAG = "MainActivity";
-    public static final String SERVER_URL = "https://gifsticker.site";
+    static final String SERVER_HOST = "stickers-joln.onrender.com";
+    public static final String SERVER_URL = "https://" + SERVER_HOST;
     private static final String NATIVE_SHARED_MEDIA_PATH = "/__native_shared_media__";
 
     private GoogleSignInClient googleSignInClient;
@@ -455,8 +456,7 @@ public class MainActivity extends AppCompatActivity {
     private boolean isInAppHost(String host) {
         if (host == null) return false;
         String lower = host.toLowerCase(Locale.US);
-        return lower.equals("gifsticker.site")
-                || lower.endsWith(".gifsticker.site")
+        return lower.equals(SERVER_HOST)
                 || lower.equals("checkout.paystack.com")
                 || lower.endsWith(".paystack.com")
                 || lower.endsWith(".paystack.co");

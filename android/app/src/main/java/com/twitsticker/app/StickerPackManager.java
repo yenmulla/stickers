@@ -63,7 +63,7 @@ public class StickerPackManager {
                 "gifsticker.site",
                 "tray.png"
             );
-            defaultPack.publisherWebsite = "https://gifsticker.site";
+            defaultPack.publisherWebsite = MainActivity.SERVER_URL;
             defaultPack.animatedStickerPack = true;
             defaultPack.avoidCache = false;
             defaultPack.imageDataVersion = "2";
@@ -137,6 +137,9 @@ public class StickerPackManager {
                 pack.imageDataVersion = obj.optString("imageDataVersion", "2");
                 pack.publisherEmail = obj.optString("publisherEmail", "");
                 pack.publisherWebsite = obj.optString("publisherWebsite", "");
+                if ("https://gifsticker.site".equals(pack.publisherWebsite)) {
+                    pack.publisherWebsite = MainActivity.SERVER_URL;
+                }
 
                 JSONArray stickersArr = obj.optJSONArray("stickers");
                 if (stickersArr != null) {
@@ -225,7 +228,7 @@ public class StickerPackManager {
 
         if (targetPack == null) {
             targetPack = new StickerPack(packId, cleanPackName, cleanAuthor, "tray.png");
-            targetPack.publisherWebsite = "https://gifsticker.site";
+            targetPack.publisherWebsite = MainActivity.SERVER_URL;
             targetPack.animatedStickerPack = true;
             targetPack.imageDataVersion = String.valueOf(System.currentTimeMillis());
             copyAssetToInternalStorage("tray.png", new File(getPackDir(packId), "tray.png"), true);
@@ -233,7 +236,7 @@ public class StickerPackManager {
         } else {
             targetPack.name = cleanPackName;
             targetPack.publisher = cleanAuthor;
-            targetPack.publisherWebsite = "https://gifsticker.site";
+            targetPack.publisherWebsite = MainActivity.SERVER_URL;
             targetPack.trayImageFile = "tray.png";
             targetPack.imageDataVersion = String.valueOf(System.currentTimeMillis());
             copyAssetToInternalStorage("tray.png", new File(getPackDir(packId), "tray.png"), true);
