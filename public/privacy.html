@@ -65,7 +65,13 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@600;700;800;900&display=swap" rel="stylesheet">
 
+  <script>
+    if (typeof window.TwitStickerNative !== 'undefined' || /TwitStickerApp/i.test(navigator.userAgent)) {
+      document.documentElement.classList.add('native-app');
+    }
+  </script>
   <style>
+    .native-app a[href="/download/twitsticker.apk"] { display: none !important; }
     body { font-family: 'Inter', sans-serif; }
     h1, h2, h3, h4 { font-family: 'Outfit', sans-serif; }
     html { scroll-behavior: smooth; }

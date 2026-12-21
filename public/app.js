@@ -2253,9 +2253,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Ensure zero top padding on body inside native app
     document.body.style.paddingTop = '0px';
 
-    // Remove redundant "Get TwitSticker App" link and alpha banner from header inside native app
-    const getAppBtn = document.querySelector('header a[href*="twitsticker.apk"]');
-    if (getAppBtn) getAppBtn.remove();
+    // Remove alpha testing prompts inside the native app.
     if (openAlphaNavBtn) openAlphaNavBtn.remove();
     if (alphaNoticeBanner) alphaNoticeBanner.remove();
     if (alphaTesterModal) alphaTesterModal.remove();
