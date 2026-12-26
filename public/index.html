@@ -176,7 +176,7 @@
     }
   </script>
   <style>
-    .native-app a[href="/download/twitsticker.apk"] { display: none !important; }
+    .native-app a[href="https://play.google.com/store/apps/details?id=com.twitsticker.app"] { display: none !important; }
     .twit-pro-active .ad-slot-wrapper { display: none !important; }
 
     @keyframes proCardEnter {
@@ -345,8 +345,8 @@
       <div>
         <h1>Make your own <span>WhatsApp stickers</span></h1>
         <p>Turn GIFs, videos and photos into stickers. Paste a link or upload a file, then trim and preview your creation.</p>
-        <a class="apk-link" href="/download/twitsticker.apk" download="TwitSticker.apk">
-          <i data-lucide="download" aria-hidden="true"></i> Download Android APK
+        <a class="apk-link" href="https://play.google.com/store/apps/details?id=com.twitsticker.app" target="_blank" rel="noopener noreferrer">
+          <i data-lucide="download" aria-hidden="true"></i> Download on Play Store
         </a>
       </div>
       <img src="/stickers.svg" width="420" height="270" alt="">
@@ -1383,7 +1383,7 @@
           </div>
         </div>
 
-        <!-- Mobile Android Browser View (shown when TwitSticker APK bridge is needed) -->
+        <!-- Mobile Android Browser View (shown when the TwitSticker Android app is needed) -->
         <div id="bridgeMobileView" class="hidden space-y-3 text-xs">
           <p class="text-slate-300 leading-relaxed">
             Mobile browsers cannot write directly to WhatsApp's sticker tray on their own (sharing a downloaded <code>.webp</code> file from your browser sends it as a <strong>static photo</strong>).
@@ -1392,12 +1392,13 @@
             <p class="font-semibold text-emerald-300">Choose how to add to your WhatsApp Sticker Keyboard:</p>
             <a
               id="bridgeInstallApkBtn"
-              href="/download/twitsticker.apk"
-              download="TwitSticker.apk"
+              href="https://play.google.com/store/apps/details?id=com.twitsticker.app"
+              target="_blank"
+              rel="noopener noreferrer"
               class="w-full py-3 px-4 rounded-xl bg-[#25D366] hover:bg-[#20bd5a] text-slate-950 font-['Outfit'] font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg shadow-[#25D366]/25 transition"
             >
               <i data-lucide="download" class="w-4 h-4"></i>
-              <span>1. Install TwitSticker Bridge App (Free APK)</span>
+              <span>1. Install TwitSticker from Play Store (Free)</span>
             </a>
             <p class="text-[11px] text-slate-400">
               Once installed, tapping <strong>"SAVE STICKER &amp; OPEN WHATSAPP"</strong> in your browser automatically triggers WhatsApp's official <em>"Add to WhatsApp"</em> sticker dialog!
