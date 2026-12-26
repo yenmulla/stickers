@@ -80,6 +80,24 @@
       }
     },
     {
+      "@id": "https://gifsticker.site/#androidapp",
+      "@type": "MobileApplication",
+      "name": "TwitSticker",
+      "description": "Android app that turns X posts, GIFs, videos and photos into animated stickers and adds them to WhatsApp.",
+      "url": "https://gifsticker.site/#android-app",
+      "installUrl": "https://play.google.com/store/apps/details?id=com.twitsticker.app",
+      "applicationCategory": "MultimediaApplication",
+      "operatingSystem": "Android 7.0 or later",
+      "publisher": {
+        "@id": "https://gifsticker.site/#organization"
+      },
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      }
+    },
+    {
       "@type": "FAQPage",
       "@id": "https://gifsticker.site/#faq",
       "isPartOf": {
@@ -166,7 +184,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css?v=3">
+  <link rel="stylesheet" href="/style.css?v=4">
   <!-- Firebase Web SDK (Compat) for Account Sign-In & Pro Sync -->
   <script defer src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script defer src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
@@ -176,7 +194,7 @@
     }
   </script>
   <style>
-    .native-app a[href="https://play.google.com/store/apps/details?id=com.twitsticker.app"] { display: none !important; }
+    .native-app a[href="https://play.google.com/store/apps/details?id=com.twitsticker.app"], .native-app #android-app, .native-app a[href="#android-app"] { display: none !important; }
     .twit-pro-active .ad-slot-wrapper { display: none !important; }
 
     @keyframes proCardEnter {
@@ -239,7 +257,7 @@
 
       <!-- Desktop Navigation Actions (sm and up) -->
       <div class="hidden sm:flex items-center gap-2 text-xs">
-        <nav class="studio-nav" aria-label="On this page"><a href="#guide">How it works</a><a href="#faq">FAQ</a></nav>
+        <nav class="studio-nav" aria-label="On this page"><a href="#guide">How it works</a><a href="#android-app">Android app</a><a href="#faq">FAQ</a></nav>
         <button id="viewHistoryBtn" class="flex items-center gap-1.5 h-9 px-3 rounded-xl bg-slate-800/90 hover:bg-slate-700 transition border border-slate-700 text-slate-200 font-medium cursor-pointer">
           <i data-lucide="history" class="w-3.5 h-3.5"></i>
           <span>My Stickers</span>
@@ -1306,6 +1324,21 @@
         <li><h3>Find the right moment</h3><p>Trim a video to the part you want to repeat. Check the preview to see how the loop looks in a chat.</p></li>
         <li><h3>Save your sticker</h3><p>Download the WebP file, export a sticker pack or use the Android app to add it to WhatsApp.</p></li>
       </ol>
+    </section>
+
+    <section id="android-app" class="studio-section">
+      <div>
+        <h2>TwitSticker for Android</h2>
+        <p>Make a sticker on your phone and add it to WhatsApp without moving files around. The app is free to install and needs Android 7.0 or later.</p>
+        <a class="apk-link" href="https://play.google.com/store/apps/details?id=com.twitsticker.app" target="_blank" rel="noopener noreferrer">
+          <i data-lucide="download" aria-hidden="true"></i> Download on Play Store
+        </a>
+      </div>
+      <ul>
+        <li><h3>Share from other apps</h3><p>Tap Share on an X post, or on a photo or video in your gallery, then choose TwitSticker.</p></li>
+        <li><h3>Trim and preview</h3><p>Pick the part you want to repeat and see how it looks in a chat before you save it.</p></li>
+        <li><h3>Add to WhatsApp</h3><p>Send the finished sticker to a pack in WhatsApp or WhatsApp Business, ready to use from your sticker tray.</p></li>
+      </ul>
     </section>
     <!-- Guide Ad Slot (Google AdSense) -->
     <div class="ad-slot-wrapper hidden w-full flex flex-col items-center justify-center mb-4 sm:mb-6">

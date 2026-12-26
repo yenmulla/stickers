@@ -197,6 +197,24 @@ app.get('/sitemap.xml', (req, res) => {
   return res.sendFile(sitemapPath, { cacheControl: false });
 });
 
+// Android App Links: proves gifsticker.site and the Android app belong together, so Google Search results can open in the app.
+// Fingerprints are public (they ship inside every APK). Google Play re-signs the app with its own key, so both keys are listed.
+const ANDROID_CERT_SHA256 = [
+  '26:DE:85:0F:2F:B5:B1:2E:7A:D4:F5:B0:AA:C5:A1:4E:F6:4D:1A:69:1E:FF:45:06:C3:07:80:D2:44:F3:C0:2C', // Google Play app signing key
+  '4F:89:7D:95:12:3B:6F:58:01:3A:7B:3E:CD:81:10:5A:57:89:C4:3D:32:4F:15:CB:91:82:69:A6:71:B2:3F:14' // upload key: APK downloaded from the site
+];
+app.get('/.well-known/assetlinks.json', (req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.json([{
+    relation: ['delegate_permission/common.handle_all_urls'],
+    target: {
+      namespace: 'android_app',
+      package_name: 'com.twitsticker.app',
+      sha256_cert_fingerprints: ANDROID_CERT_SHA256
+    }
+  }]);
+});
+
 app.use(express.static(PUBLIC_DIR, {
   setHeaders: (res, filePath) => {
     if (filePath.endsWith('.html')) {

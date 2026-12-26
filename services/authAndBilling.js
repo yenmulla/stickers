@@ -350,7 +350,8 @@ async function handlePaystackInitialize(req, res) {
     const payload = {
       email,
       amount: plan.amountSubunits,
-      callback_url: `${origin}/?pro=paystack`,
+      // Not "/": the Android app opens links to the homepage, which would pull web payers out of their browser
+      callback_url: `${origin}/index.html?pro=paystack`,
       metadata: {
         uid: req.user.uid,
         planId: plan.id,

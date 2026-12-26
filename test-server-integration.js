@@ -82,6 +82,18 @@ async function runIntegrationTest() {
     console.log('GET / -> Status:', home.status, 'HTML length:', home.body.length);
     if (!home.body.includes('TwitSticker')) throw new Error('Missing TwitSticker title in homepage');
 
+    // 1b. Test Android App Links proof file (must be JSON, served without a redirect)
+    const linksRes = await httpGet('http://localhost:3099/.well-known/assetlinks.json');
+    console.log('GET /.well-known/assetlinks.json -> Status:', linksRes.status);
+    if (linksRes.status !== 200 || !/^application\/json/.test(linksRes.headers['content-type'])) throw new Error('assetlinks.json not served as JSON');
+    const { target } = JSON.parse(linksRes.body)[0];
+    if (target.package_name !== 'com.twitsticker.app') throw new Error('Wrong package in assetlinks.json');
+    if (!target.sha256_cert_fingerprints.every(f => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(f))) throw new Error('Malformed certificate fingerprint');
+
+    // 1c. Payment return page must exist (it avoids "/", which the Android app claims)
+    const payReturn = await httpGet('http://localhost:3099/index.html?pro=paystack');
+    if (payReturn.status !== 200) throw new Error('Payment return page missing');
+
     // 2. Test Samples endpoint
     const samplesRes = await httpGet('http://localhost:3099/api/samples');
     const { samples } = JSON.parse(samplesRes.body);

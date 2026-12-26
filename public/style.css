@@ -255,6 +255,14 @@ body > header { background: #0a1019f5; }
 #guide li { border-top: 1px solid #2b3b4b; padding-top: 18px; }
 #guide li::before { counter-increment: step; content: counter(step,decimal-leading-zero); color: #54efa3; font-weight: 700; font-size: 14px; }
 #guide h3 { font-size: 18px; font-weight: 600; margin: 8px 0; }
+#android-app {
+  display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 24px 48px;
+  margin: 28px 0 20px; padding: 32px; background: #121c2b; border: 1px solid #304055; border-radius: 22px;
+}
+#android-app h2 { margin-bottom: 12px; }
+#android-app .apk-link { margin-top: 20px; }
+#android-app li + li { border-top: 1px solid #2b3b4b; margin-top: 16px; padding-top: 16px; }
+#android-app h3 { font-size: 16px; font-weight: 600; margin-bottom: 4px; }
 #faq details { border-bottom: 1px solid #263448; }
 #faq summary { display: flex; justify-content: space-between; gap: 20px; padding: 18px 0; cursor: pointer; font-weight: 600; }
 #faq summary::-webkit-details-marker { display: none; }
@@ -271,6 +279,7 @@ body > header { background: #0a1019f5; }
   #maker input[type="text"]::placeholder { font-size: 13px; }
   #guide ol { grid-template-columns: 1fr; gap: 18px; }
   .studio-section { padding: 18px 6px; }
+  #android-app { grid-template-columns: 1fr; padding: 22px 18px; }
 }
 @media (max-width: 410px) {
   #maker .tab-btn svg, #maker form > div > div:first-child { display: none; }
