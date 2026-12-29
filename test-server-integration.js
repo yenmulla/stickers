@@ -47,10 +47,11 @@ function httpPostJson(url, postData) {
 }
 
 async function runIntegrationTest() {
-  console.log('--- TwitSticker Server Integration Test ---');
+  console.log('--- GifSticker Server Integration Test ---');
   const serverProcess = spawn('node', ['server.js'], {
     cwd: __dirname,
-    env: { ...process.env, PORT: '3099' }
+    // This test converts a GIF served from localhost, which is blocked for visitors' links
+    env: { ...process.env, PORT: '3099', ALLOW_PRIVATE_MEDIA_HOSTS: '1' }
   });
 
   serverProcess.stdout.on('data', d => console.log('[Server stdout]:', d.toString().trim()));
@@ -80,7 +81,7 @@ async function runIntegrationTest() {
     // 1. Test Static files
     const home = await httpGet('http://localhost:3099/');
     console.log('GET / -> Status:', home.status, 'HTML length:', home.body.length);
-    if (!home.body.includes('TwitSticker')) throw new Error('Missing TwitSticker title in homepage');
+    if (!home.body.includes('GifSticker')) throw new Error('Missing GifSticker title in homepage');
 
     // 1b. Test Android App Links proof file (must be JSON, served without a redirect)
     const linksRes = await httpGet('http://localhost:3099/.well-known/assetlinks.json');

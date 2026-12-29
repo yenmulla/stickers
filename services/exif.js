@@ -34,6 +34,65 @@ function createWhatsAppExif(metadata = {}) {
   return Buffer.concat([exifAttr, jsonBuf]);
 }
 
+// A see-through 1x1 WebP image (VP8L chunk only)
+const TRANSPARENT_PIXEL = Buffer.from('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==', 'base64').subarray(12);
+
+function webpChunk(name, data) {
+  const header = Buffer.alloc(8);
+  header.write(name, 0, 4, 'ascii');
+  header.writeUInt32LE(data.length, 4);
+  return Buffer.concat([header, data, Buffer.alloc(data.length % 2)]);
+}
+
+/**
+ * WhatsApp refuses a whole animated pack when one sticker in it doesn't move. A still picture therefore gets a second
+ * frame, one see-through pixel, which makes it count as animated without changing how it looks.
+ * Pictures that are already animated are returned as they are.
+ */
+function ensureAnimated(webpBuffer) {
+  if (webpBuffer.toString('ascii', 0, 4) !== 'RIFF' || webpBuffer.toString('ascii', 8, 12) !== 'WEBP') return webpBuffer;
+
+  const imageChunks = [];
+  let width = 512;
+  let height = 512;
+  for (let pos = 12; pos + 8 <= webpBuffer.length;) {
+    const name = webpBuffer.toString('ascii', pos, pos + 4);
+    const size = webpBuffer.readUInt32LE(pos + 4);
+    if (name === 'ANIM' || name === 'ANMF') return webpBuffer;
+    if (name === 'VP8X') {
+      width = webpBuffer.readUIntLE(pos + 12, 3) + 1;
+      height = webpBuffer.readUIntLE(pos + 15, 3) + 1;
+    }
+    if (['ALPH', 'VP8 ', 'VP8L'].includes(name)) imageChunks.push(webpBuffer.subarray(pos, pos + 8 + size + (size % 2)));
+    pos += 8 + size + (size % 2);
+  }
+  if (!imageChunks.length) return webpBuffer;
+
+  const frame = (frameWidth, frameHeight, chunks) => {
+    const header = Buffer.alloc(16); // position 0,0 and "draw on top of the previous frame"
+    header.writeUIntLE(frameWidth - 1, 6, 3);
+    header.writeUIntLE(frameHeight - 1, 9, 3);
+    header.writeUIntLE(1000, 12, 3); // milliseconds
+    return webpChunk('ANMF', Buffer.concat([header, ...chunks]));
+  };
+  const canvas = Buffer.alloc(10);
+  canvas[0] = 0x12; // animated, with transparency
+  canvas.writeUIntLE(width - 1, 4, 3);
+  canvas.writeUIntLE(height - 1, 7, 3);
+
+  const body = Buffer.concat([
+    Buffer.from('WEBP'),
+    webpChunk('VP8X', canvas),
+    webpChunk('ANIM', Buffer.alloc(6)), // no background colour, repeat forever
+    frame(width, height, imageChunks),
+    frame(1, 1, [TRANSPARENT_PIXEL])
+  ]);
+  const riff = Buffer.alloc(8);
+  riff.write('RIFF', 0, 4, 'ascii');
+  riff.writeUInt32LE(body.length, 4);
+  return Buffer.concat([riff, body]);
+}
+
 function injectWhatsAppMetadata(webpBuffer, metadata = {}) {
   try {
     const exifData = createWhatsAppExif(metadata);
@@ -88,6 +147,7 @@ function injectWhatsAppMetadata(webpBuffer, metadata = {}) {
 
 module.exports = {
   createWhatsAppExif,
+  ensureAnimated,
   injectWhatsAppMetadata
 };
 

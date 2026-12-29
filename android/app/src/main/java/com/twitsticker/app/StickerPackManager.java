@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.util.AtomicFile;
 import android.util.Log;
 import android.widget.Toast;
 
@@ -18,10 +19,12 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Iterator;
 import java.util.List;
 
 public class StickerPackManager {
@@ -33,6 +36,20 @@ public class StickerPackManager {
 
     public static final String WHATSAPP_PACKAGE_NAME = "com.whatsapp";
     public static final String WHATSAPP_BUSINESS_PACKAGE_NAME = "com.whatsapp.w4b";
+
+    private static final String MAIN_PACK_ID = "twitsticker_main";
+    private static final String DEFAULT_PACK_NAME = "TwitSticker";
+    private static final String DEFAULT_AUTHOR = "gifsticker.site";
+
+    // WhatsApp's rules for a sticker pack. One file that breaks them makes WhatsApp refuse the whole pack.
+    private static final int MIN_STICKERS_PER_PACK = 3;
+    private static final int MAX_STICKERS_PER_PACK = 30;
+    private static final long MAX_STICKER_BYTES = 500 * 1024;
+    private static final int STICKER_SIZE_PX = 512;
+
+    // Fill a pack that has fewer than 3 stickers of its own
+    private static final String[] STARTER_FILES = {"starter1.webp", "starter2.webp", "starter3.webp"};
+    private static final String[][] STARTER_EMOJIS = {{"🔥", "✨"}, {"😂", "🎉"}, {"🚀", "⭐"}};
 
     private final Context context;
     private final File packsDir;
@@ -113,11 +130,9 @@ public class StickerPackManager {
         List<StickerPack> list = new ArrayList<>();
         if (!configFile.exists()) return list;
 
-        try (FileInputStream fis = new FileInputStream(configFile)) {
-            byte[] bytes = new byte[(int) configFile.length()];
-            int read = fis.read(bytes);
-            if (read <= 0) return list;
-            String jsonStr = new String(bytes, 0, read, "UTF-8");
+        try {
+            String jsonStr = new String(new AtomicFile(configFile).readFully(), "UTF-8");
+            if (jsonStr.isEmpty()) return list;
             JSONArray arr = new JSONArray(jsonStr);
 
             for (int i = 0; i < arr.length(); i++) {
@@ -137,7 +152,8 @@ public class StickerPackManager {
                 pack.imageDataVersion = obj.optString("imageDataVersion", "2");
                 pack.publisherEmail = obj.optString("publisherEmail", "");
                 pack.publisherWebsite = obj.optString("publisherWebsite", "");
-                if ("https://gifsticker.site".equals(pack.publisherWebsite)) {
+                if ("https://gifsticker.site".equals(pack.publisherWebsite)
+                        || "https://stickers-joln.onrender.com".equals(pack.publisherWebsite)) {
                     pack.publisherWebsite = MainActivity.SERVER_URL;
                 }
 
@@ -201,95 +217,192 @@ public class StickerPackManager {
                 arr.put(obj);
             }
 
-            try (FileOutputStream fos = new FileOutputStream(configFile)) {
+            // Written in one go, so an interruption can't damage the list of saved stickers
+            AtomicFile file = new AtomicFile(configFile);
+            FileOutputStream fos = file.startWrite();
+            try {
                 fos.write(arr.toString(2).getBytes("UTF-8"));
+                file.finishWrite(fos);
+            } catch (IOException e) {
+                file.failWrite(fos);
+                throw e;
             }
         } catch (Exception e) {
             Log.e(TAG, "Error saving packs: " + e.getMessage(), e);
         }
     }
 
-    public synchronized StickerPack addStickerToPack(String packId, String packName, String author, File stickerFile, List<String> emojis) {
-        return addStickerToPack(packId, packName, author, stickerFile, emojis, null);
-    }
+    /**
+     * Adds a sticker to the pack with this name and author, keeping the stickers already in it. When a pack is full
+     * the next one is started. Returns the pack the sticker went into.
+     */
+    public synchronized StickerPack addSticker(String packName, String author, File stickerFile, List<String> emojis, File soundFile) throws IOException {
+        if (!isValidSticker(stickerFile)) {
+            throw new IOException("This sticker isn't in a format WhatsApp accepts");
+        }
+        String name = (packName != null && !packName.trim().isEmpty()) ? packName.trim() : DEFAULT_PACK_NAME;
+        String publisher = (author != null && !author.trim().isEmpty()) ? author.trim() : DEFAULT_AUTHOR;
 
-    public synchronized StickerPack addStickerToPack(String packId, String packName, String author, File stickerFile, List<String> emojis, File soundFile) {
         List<StickerPack> packs = getPacks();
-        StickerPack targetPack = null;
-        for (StickerPack p : packs) {
-            if (p.identifier.equals(packId)) {
-                targetPack = p;
-                break;
-            }
+        StickerPack pack = findOrCreatePack(packs, name, publisher, stickerFile.getName());
+        File packDir = getPackDir(pack.identifier);
+
+        copyFile(stickerFile, new File(packDir, stickerFile.getName()));
+        String soundFileName = "";
+        if (soundFile != null && soundFile.length() > 0 && soundFile.length() <= 1024 * 1024) {
+            copyFile(soundFile, new File(packDir, soundFile.getName()));
+            soundFileName = soundFile.getName();
         }
 
-        String cleanPackName = (packName != null && !packName.trim().isEmpty()) ? packName : "TwitSticker";
-        String cleanAuthor = (author != null && !author.trim().isEmpty()) ? author : "gifsticker.site";
-
-        if (targetPack == null) {
-            targetPack = new StickerPack(packId, cleanPackName, cleanAuthor, "tray.png");
-            targetPack.publisherWebsite = MainActivity.SERVER_URL;
-            targetPack.animatedStickerPack = true;
-            targetPack.imageDataVersion = String.valueOf(System.currentTimeMillis());
-            copyAssetToInternalStorage("tray.png", new File(getPackDir(packId), "tray.png"), true);
-            packs.add(targetPack);
-        } else {
-            targetPack.name = cleanPackName;
-            targetPack.publisher = cleanAuthor;
-            targetPack.publisherWebsite = MainActivity.SERVER_URL;
-            targetPack.trayImageFile = "tray.png";
-            targetPack.imageDataVersion = String.valueOf(System.currentTimeMillis());
-            copyAssetToInternalStorage("tray.png", new File(getPackDir(packId), "tray.png"), true);
-        }
-
-        // Copy file into target pack directory
-        File packDir = getPackDir(packId);
-        String finalFileName = stickerFile.getName();
-        File destFile = new File(packDir, finalFileName);
-        copyFile(stickerFile, destFile);
-
-        String finalSoundFileName = "";
-        if (soundFile != null && soundFile.exists() && soundFile.length() > 0 && soundFile.length() <= 1024 * 1024) {
-            String candidateSoundName = soundFile.getName();
-            if (candidateSoundName.length() <= 128 && !candidateSoundName.contains("/") && !candidateSoundName.contains("..")) {
-                File destSoundFile = new File(packDir, candidateSoundName);
-                copyFile(soundFile, destSoundFile);
-                if (destSoundFile.exists() && destSoundFile.length() > 0) {
-                    finalSoundFileName = candidateSoundName;
-                }
-            }
-        }
-
-        // Log existing files in packDir for diagnostics
-        for (Sticker existing : targetPack.stickers) {
-            File ef = new File(packDir, existing.imageFileName);
-            Log.d(TAG, "Existing pack sticker: " + existing.imageFileName + " exists=" + ef.exists() + " size=" + (ef.exists() ? ef.length() : -1));
-        }
-
-        // Sanitize emojis: WhatsApp allows max 3 valid emojis per sticker
+        // WhatsApp allows at most 3 emojis per sticker
         List<String> cleanEmojis = new ArrayList<>();
         if (emojis != null) {
             for (String em : emojis) {
-                if (em != null && !em.trim().isEmpty() && cleanEmojis.size() < 3) {
-                    cleanEmojis.add(em.trim());
-                }
+                if (em != null && !em.trim().isEmpty() && cleanEmojis.size() < 3) cleanEmojis.add(em.trim());
             }
         }
-        if (cleanEmojis.isEmpty()) {
-            cleanEmojis = Arrays.asList("🔥", "✨");
-        }
+        if (cleanEmojis.isEmpty()) cleanEmojis = Arrays.asList(STARTER_EMOJIS[0]);
 
-        // Keep only valid, non-corrupted recent stickers (and always ensure clean starter fallbacks)
-        targetPack.stickers.clear();
-        targetPack.stickers.add(new Sticker(finalFileName, cleanEmojis, "", finalSoundFileName));
-
-        copyAssetToInternalStorage("starter1.webp", new File(packDir, "starter1.webp"), true);
-        copyAssetToInternalStorage("starter2.webp", new File(packDir, "starter2.webp"), true);
-        targetPack.stickers.add(new Sticker("starter1.webp", Arrays.asList("🔥", "✨")));
-        targetPack.stickers.add(new Sticker("starter2.webp", Arrays.asList("😂", "🎉")));
-
+        removeFromList(pack, stickerFile.getName()); // the same sticker again: replace it
+        pack.stickers.add(0, new Sticker(stickerFile.getName(), cleanEmojis, "", soundFileName));
+        refreshPack(pack);
         savePacks(packs);
-        return targetPack;
+        return pack;
+    }
+
+    /** Takes a sticker out of every pack it is in and deletes its files. */
+    public synchronized void removeSticker(String stickerFileName) {
+        List<StickerPack> packs = getPacks();
+        boolean changed = false;
+        for (StickerPack pack : packs) {
+            Sticker removed = isStarter(stickerFileName) ? null : removeFromList(pack, stickerFileName);
+            if (removed == null) continue;
+            changed = true;
+            File packDir = getPackDir(pack.identifier);
+            new File(packDir, removed.imageFileName).delete();
+            if (removed.soundFileName != null && !removed.soundFileName.isEmpty()) {
+                new File(packDir, removed.soundFileName).delete();
+            }
+            refreshPack(pack);
+        }
+        if (changed) savePacks(packs);
+    }
+
+    /**
+     * Stickers with the standard name go into the main pack. Each custom name and author gets a pack of its own.
+     * Full packs continue as "Name 2", "Name 3" and so on.
+     */
+    private StickerPack findOrCreatePack(List<StickerPack> packs, String name, String publisher, String stickerFileName) {
+        boolean isDefault = name.equals(DEFAULT_PACK_NAME) && publisher.equals(DEFAULT_AUTHOR);
+        String baseId = isDefault ? MAIN_PACK_ID : "pack_" + Integer.toHexString((name + "\n" + publisher).hashCode());
+
+        StickerPack withRoom = null;
+        int volume = 1;
+        for (; ; volume++) {
+            StickerPack pack = findPack(packs, volumeId(baseId, volume));
+            if (pack == null) break;
+            if (contains(pack, stickerFileName)) return pack;
+            if (withRoom == null && countOwnStickers(pack) < MAX_STICKERS_PER_PACK) withRoom = pack;
+        }
+        if (withRoom == null) {
+            withRoom = new StickerPack(volumeId(baseId, volume), name, publisher, "tray.png");
+            withRoom.animatedStickerPack = true;
+            packs.add(withRoom);
+        } else {
+            volume = volumeOf(withRoom, baseId);
+        }
+        withRoom.name = volume == 1 ? name : name + " " + volume;
+        withRoom.publisher = publisher;
+        withRoom.publisherWebsite = MainActivity.SERVER_URL;
+        return withRoom;
+    }
+
+    private static String volumeId(String baseId, int volume) {
+        return volume == 1 ? baseId : baseId + "_" + volume;
+    }
+
+    private static int volumeOf(StickerPack pack, String baseId) {
+        int volume = 1;
+        while (!pack.identifier.equals(volumeId(baseId, volume))) volume++;
+        return volume;
+    }
+
+    /** Makes a changed pack ready for WhatsApp: only valid stickers, 3 to 30 of them, and a new version number. */
+    private void refreshPack(StickerPack pack) {
+        File packDir = getPackDir(pack.identifier);
+        List<Sticker> own = new ArrayList<>();
+        for (Sticker sticker : pack.stickers) {
+            if (!isStarter(sticker.imageFileName) && isValidSticker(new File(packDir, sticker.imageFileName))) own.add(sticker);
+        }
+        pack.stickers.clear();
+        pack.stickers.addAll(own);
+        for (int i = 0; i < STARTER_FILES.length && pack.stickers.size() < MIN_STICKERS_PER_PACK; i++) {
+            copyAssetToInternalStorage(STARTER_FILES[i], new File(packDir, STARTER_FILES[i]), true);
+            pack.stickers.add(new Sticker(STARTER_FILES[i], Arrays.asList(STARTER_EMOJIS[i])));
+        }
+        pack.trayImageFile = "tray.png";
+        copyAssetToInternalStorage("tray.png", new File(packDir, "tray.png"), true);
+        pack.imageDataVersion = String.valueOf(System.currentTimeMillis()); // tells WhatsApp to load it again
+    }
+
+    private static StickerPack findPack(List<StickerPack> packs, String identifier) {
+        for (StickerPack pack : packs) {
+            if (pack.identifier.equals(identifier)) return pack;
+        }
+        return null;
+    }
+
+    private static boolean isStarter(String fileName) {
+        return Arrays.asList(STARTER_FILES).contains(fileName);
+    }
+
+    private static boolean contains(StickerPack pack, String fileName) {
+        for (Sticker sticker : pack.stickers) {
+            if (sticker.imageFileName.equals(fileName)) return true;
+        }
+        return false;
+    }
+
+    private static int countOwnStickers(StickerPack pack) {
+        int count = 0;
+        for (Sticker sticker : pack.stickers) {
+            if (!isStarter(sticker.imageFileName)) count++;
+        }
+        return count;
+    }
+
+    private static Sticker removeFromList(StickerPack pack, String fileName) {
+        for (Iterator<Sticker> it = pack.stickers.iterator(); it.hasNext(); ) {
+            Sticker sticker = it.next();
+            if (sticker.imageFileName.equals(fileName)) {
+                it.remove();
+                return sticker;
+            }
+        }
+        return null;
+    }
+
+    /** Checks the start of the file for what WhatsApp requires: an animated 512x512 WebP of at most 500 KB. */
+    static boolean isValidSticker(File file) {
+        if (file == null || file.length() < 30 || file.length() > MAX_STICKER_BYTES) return false;
+        byte[] h = new byte[30];
+        try (FileInputStream in = new FileInputStream(file)) {
+            int read = 0;
+            while (read < h.length) {
+                int n = in.read(h, read, h.length - read);
+                if (n < 0) return false;
+                read += n;
+            }
+        } catch (IOException e) {
+            return false;
+        }
+        boolean isExtendedWebp = h[0] == 'R' && h[1] == 'I' && h[2] == 'F' && h[3] == 'F'
+                && h[8] == 'W' && h[9] == 'E' && h[10] == 'B' && h[11] == 'P'
+                && h[12] == 'V' && h[13] == 'P' && h[14] == '8' && h[15] == 'X';
+        boolean isAnimated = (h[20] & 0x02) != 0;
+        int width = 1 + ((h[24] & 0xFF) | (h[25] & 0xFF) << 8 | (h[26] & 0xFF) << 16);
+        int height = 1 + ((h[27] & 0xFF) | (h[28] & 0xFF) << 8 | (h[29] & 0xFF) << 16);
+        return isExtendedWebp && isAnimated && width == STICKER_SIZE_PX && height == STICKER_SIZE_PX;
     }
 
     public void addPackToWhatsApp(Activity activity, String packIdentifier) {
@@ -406,7 +519,7 @@ public class StickerPackManager {
         }
     }
 
-    private void copyFile(File src, File dst) {
+    private void copyFile(File src, File dst) throws IOException {
         try (InputStream in = new FileInputStream(src);
              OutputStream out = new FileOutputStream(dst)) {
             byte[] buf = new byte[4096];
@@ -414,8 +527,6 @@ public class StickerPackManager {
             while ((len = in.read(buf)) > 0) {
                 out.write(buf, 0, len);
             }
-        } catch (Exception e) {
-            Log.e(TAG, "File copy error: " + e.getMessage(), e);
         }
     }
 }

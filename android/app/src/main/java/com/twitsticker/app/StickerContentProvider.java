@@ -266,6 +266,11 @@ public class StickerContentProvider extends ContentProvider {
             identifier = "twitsticker_main";
         }
 
+        // Names with slashes or ".." could point outside the sticker folders, for example at the saved login
+        if (!isPlainName(identifier) || !isPlainName(fileName)) {
+            throw new FileNotFoundException("Invalid URI: " + uri);
+        }
+
         File packDir = packManager.getPackDir(identifier);
         File file = new File(packDir, fileName);
 
@@ -289,6 +294,10 @@ public class StickerContentProvider extends ContentProvider {
             Log.e(TAG, "File not found: " + fileName + " in " + packDir.getAbsolutePath() + " or assets: " + e.getMessage());
             throw new FileNotFoundException("Cannot find " + fileName + " in pack dir or assets");
         }
+    }
+
+    private static boolean isPlainName(String name) {
+        return name.matches("[A-Za-z0-9_-]+(\\.[A-Za-z0-9]+)?");
     }
 
     @Nullable

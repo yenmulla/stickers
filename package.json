@@ -2,11 +2,14 @@
   "name": "twitter-to-whatsapp-stickers",
   "version": "1.0.0",
   "main": "index.js",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "start": "node server.js",
     "dev": "node server.js",
     "samples": "node generate-samples.js",
-    "test": "node test-exif.js && node test-sound.js && node test-server-integration.js",
+    "test": "node test-exif.js && node test-sound.js && node test-billing.js && node test-safety.js && node test-server-integration.js",
     "build:css": "tailwindcss --content \"./public/*.html,./public/*.js,./services/seoPages.js\" -o public/utilities.css --minify"
   },
   "keywords": [],

@@ -1,5 +1,5 @@
-# Production Dockerfile for TwitSticker (Node.js + Python + yt-dlp + FFmpeg)
-FROM node:20-bookworm-slim
+# Production Dockerfile for GifSticker (Node.js + Python + yt-dlp + FFmpeg)
+FROM node:24-bookworm-slim
 
 # Set environment variables
 ENV NODE_ENV=production
@@ -27,7 +27,7 @@ WORKDIR /app
 
 # Copy package manifests and install dependencies
 COPY package*.json ./
-RUN npm ci --only=production
+RUN npm ci --omit=dev
 
 # Copy application source code
 COPY . .

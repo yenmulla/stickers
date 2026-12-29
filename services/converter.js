@@ -1,15 +1,17 @@
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
-const https = require('https');
-const http = require('http');
+const { Transform } = require('stream');
+const { pipeline } = require('stream/promises');
 const AdmZip = require('adm-zip');
-const { injectWhatsAppMetadata } = require('./exif');
+const { ensureAnimated, injectWhatsAppMetadata } = require('./exif');
+const { assertPublicUrl, mediaHeaders, safeGet } = require('./safeFetch');
 
 const MAX_WHATSAPP_SIZE = 500 * 1024; // 500 KB in bytes
 const TARGET_SAFE_SIZE = 485 * 1024;  // Target below 485 KB to leave room for EXIF
 const MAX_WHATSAPP_SOUND_SIZE = 1024 * 1024; // 1 MB max for WhatsApp sticker sounds
 const MAX_WHATSAPP_SOUND_DURATION = 10; // 10 seconds max for WhatsApp sticker sounds
+const MAX_DOWNLOAD_BYTES = Math.max(50, parseInt(process.env.MAX_UPLOAD_MB || '200', 10)) * 1024 * 1024;
 
 /**
  * Resolves optimal ffmpeg binary path for the environment
@@ -33,7 +35,7 @@ function getFfmpegPath() {
 
 /**
  * Detects file format from magic bytes at start of file
- * Returns 'gif' | 'webp' | 'png' | 'jpg' | 'html' | 'video'
+ * Returns 'gif' | 'webp' | 'png' | 'jpg' | 'html' | 'text' | 'video'
  */
 function detectFileFormat(filePath) {
   try {
@@ -68,6 +70,12 @@ function detectFileFormat(filePath) {
     if (headStr.startsWith('<!doctype html') || headStr.startsWith('<html')) {
       return 'html';
     }
+    // Playlists and other text files can make FFmpeg open further files or addresses, so they are never media.
+    // Real image, video and audio files always contain binary bytes near the start.
+    const isPlainText = !buf.slice(0, bytesRead).some(b => b < 9 || (b > 13 && b < 32) || b > 126);
+    if (isPlainText || /^(#extm3u|ffconcat|<)/.test(headStr)) {
+      return 'text';
+    }
     return 'video';
   } catch (e) {
     return 'video';
@@ -77,110 +85,64 @@ function detectFileFormat(filePath) {
 /**
  * Downloads a remote URL to a local temporary file with browser headers & FFmpeg fallback
  */
-function downloadRemoteToLocal(url, targetPath) {
-  return new Promise((resolve, reject) => {
-    function tryNodeDownload(attemptMode = 'default') {
-      const file = fs.createWriteStream(targetPath);
-      const client = url.startsWith('https') ? https : http;
+async function downloadRemoteToLocal(url, targetPath) {
+  const removeTarget = () => { try { fs.unlinkSync(targetPath); } catch (e) {} };
 
-      const headers = {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-        'Accept': 'image/avif,image/webp,image/apng,image/gif,video/*,*/*;q=0.8'
-      };
-
-      const isTwitterDomain = url.includes('twimg.com') || url.includes('twitter.com') || url.includes('x.com');
-      if (attemptMode === 'default') {
-        if (isTwitterDomain) {
-          headers['Referer'] = 'https://twitter.com/';
-        }
-      } else if (attemptMode === 'origin_referer') {
-        if (!isTwitterDomain) {
-          try {
-            const parsed = new URL(url);
-            headers['Referer'] = `${parsed.origin}/`;
-          } catch (e) {}
-        }
-      }
-
-      const req = client.get(url, { headers }, res => {
-        // Follow redirects
-        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-          file.close();
-          try { fs.unlinkSync(targetPath); } catch (e) {}
-          let nextUrl = res.headers.location;
-          if (!nextUrl.startsWith('http')) {
-            nextUrl = new URL(nextUrl, url).toString();
-          }
-          return downloadRemoteToLocal(nextUrl, targetPath).then(resolve).catch(reject);
-        }
-
-        // Retry with alternate Referer strategy on 403 Forbidden
-        if (res.statusCode === 403 && attemptMode === 'default') {
-          file.close();
-          try { fs.unlinkSync(targetPath); } catch (e) {}
-          return tryNodeDownload('origin_referer');
-        }
-
-        if (res.statusCode !== 200 && res.statusCode !== 206) {
-          file.close();
-          try { fs.unlinkSync(targetPath); } catch (e) {}
-          return tryFfmpegDownload(new Error(`HTTP ${res.statusCode}`));
-        }
-
-        res.pipe(file);
-        file.on('finish', () => {
-          file.close(() => {
-            try {
-              const stats = fs.statSync(targetPath);
-              if (stats.size > 64) {
-                const fmt = detectFileFormat(targetPath);
-                if (fmt === 'html') {
-                  try { fs.unlinkSync(targetPath); } catch (e) {}
-                  return reject(new Error('The provided URL returned a webpage instead of a direct GIF or video file.'));
-                }
-                return resolve(targetPath);
-              }
-            } catch (e) {}
-            tryFfmpegDownload(new Error('Downloaded file too small'));
-          });
-        });
-      });
-
-      req.on('error', err => {
-        file.close();
-        try { fs.unlinkSync(targetPath); } catch (e) {}
-        tryFfmpegDownload(err);
-      });
-
-      req.setTimeout(25000, () => {
-        req.destroy();
-        file.close();
-        try { fs.unlinkSync(targetPath); } catch (e) {}
-        tryFfmpegDownload(new Error('Download timed out'));
-      });
+  async function nodeDownload(attemptMode) {
+    const { res } = await safeGet(url, { headers: parsed => mediaHeaders(parsed, attemptMode) });
+    if (res.statusCode !== 200 && res.statusCode !== 206) {
+      res.resume();
+      const err = new Error(`HTTP ${res.statusCode}`);
+      err.statusCode = res.statusCode;
+      throw err;
     }
-
-    // Ultimate fallback: FFmpeg native HTTP/HLS streamer
-    async function tryFfmpegDownload(origErr) {
-      console.warn(`Node download failed (${origErr ? origErr.message : 'network error'}), falling back to FFmpeg native download for ${url.slice(0, 60)}...`);
-      try {
-        const headerArg = 'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36\r\n';
-        const isGifTarget = targetPath.toLowerCase().endsWith('.gif');
-        const ffArgs = isGifTarget
-          ? ['-y', '-headers', headerArg, '-i', url, '-t', '15', targetPath]
-          : ['-y', '-headers', headerArg, '-i', url, '-c', 'copy', '-t', '15', targetPath];
-        await runFfmpeg(ffArgs, 20000);
-        if (fs.existsSync(targetPath) && fs.statSync(targetPath).size > 64) {
-          return resolve(targetPath);
-        }
-      } catch (ffErr) {
-        console.error('FFmpeg fallback download failed:', ffErr.message);
+    let received = 0;
+    const sizeLimit = new Transform({
+      transform(chunk, enc, cb) {
+        received += chunk.length;
+        if (received <= MAX_DOWNLOAD_BYTES) return cb(null, chunk);
+        const err = new Error(`This file is too large. The limit is ${MAX_DOWNLOAD_BYTES / 1024 / 1024} MB.`);
+        err.code = 'TOO_LARGE';
+        cb(err);
       }
-      reject(origErr || new Error('Download failed'));
+    });
+    await pipeline(res, sizeLimit, fs.createWriteStream(targetPath));
+    if (received <= 64) throw new Error('Downloaded file too small');
+    if (detectFileFormat(targetPath) === 'html') {
+      const err = new Error('The provided URL returned a webpage instead of a direct GIF or video file.');
+      err.code = 'NOT_MEDIA';
+      throw err;
     }
+  }
 
-    tryNodeDownload('default');
-  });
+  let lastErr;
+  for (const attemptMode of ['default', 'alternate']) {
+    try {
+      await nodeDownload(attemptMode);
+      return targetPath;
+    } catch (err) {
+      removeTarget();
+      if (['BLOCKED_URL', 'TOO_LARGE', 'NOT_MEDIA'].includes(err.code)) throw err;
+      lastErr = err;
+      if (err.statusCode !== 403) break; // only a 403 is worth retrying with a different Referer
+    }
+  }
+
+  // Last resort: some CDNs accept FFmpeg's own HTTP client
+  console.warn(`Node download failed (${lastErr.message}), falling back to FFmpeg native download for ${url.slice(0, 60)}...`);
+  try {
+    await assertPublicUrl(url);
+    const headerArg = 'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36\r\n';
+    const copyArgs = targetPath.toLowerCase().endsWith('.gif') ? [] : ['-c', 'copy'];
+    await runFfmpeg([
+      '-y', '-protocol_whitelist', 'http,https,tcp,tls,crypto', '-headers', headerArg, '-i', url,
+      ...copyArgs, '-t', '15', targetPath
+    ], 20000);
+    if (fs.existsSync(targetPath) && fs.statSync(targetPath).size > 64) return targetPath;
+  } catch (ffErr) {
+    console.error('FFmpeg fallback download failed:', ffErr.message);
+  }
+  throw lastErr;
 }
 
 /**
@@ -476,6 +438,12 @@ async function convertToSticker({
 
     // 2. Inspect actual magic bytes of local file to handle extensionless GIFs or animated WebP files
     const detectedFormat = detectFileFormat(localVideoFile);
+    if (detectedFormat === 'html' || detectedFormat === 'text') {
+      throw new Error('This file is not a GIF, video or image.');
+    }
+    if (soundSource && ['html', 'text'].includes(detectFileFormat(soundSource))) {
+      throw new Error('The sound file is not an audio file.');
+    }
 
     if (detectedFormat === 'gif' && !localVideoFile.toLowerCase().endsWith('.gif')) {
       const renamedGif = outputPath.replace('.webp', '-detected.gif');
@@ -633,7 +601,7 @@ async function convertToSticker({
         await runFfmpeg(args);
         if (fs.existsSync(tmpOut)) {
           const webpBuffer = fs.readFileSync(tmpOut);
-          const candidateBuffer = injectWhatsAppMetadata(webpBuffer, metadata);
+          const candidateBuffer = injectWhatsAppMetadata(ensureAnimated(webpBuffer), metadata);
           finalSize = candidateBuffer.length;
 
           if (finalSize < bestSize) {
@@ -690,7 +658,7 @@ async function convertToSticker({
           await runFfmpeg(args);
           if (fs.existsSync(tmpOut)) {
             const webpBuffer = fs.readFileSync(tmpOut);
-            const candidateBuffer = injectWhatsAppMetadata(webpBuffer, metadata);
+            const candidateBuffer = injectWhatsAppMetadata(ensureAnimated(webpBuffer), metadata);
             fs.writeFileSync(outputPath, candidateBuffer);
             success = true;
           }
@@ -767,6 +735,7 @@ async function convertToSticker({
 
 module.exports = {
   convertToSticker,
+  detectFileFormat,
   createWastickersArchive,
   extractStickerSound,
   probeHasAudioStream,

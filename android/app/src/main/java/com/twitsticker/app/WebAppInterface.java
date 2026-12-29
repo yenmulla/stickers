@@ -62,6 +62,17 @@ public class WebAppInterface {
         downloadAndAddSticker(stickerId, packName, author, stickerUrl, emojisJson, soundUrl, true);
     }
 
+    /** Takes a sticker out of the saved packs, for the Remove button in My Stickers. */
+    @JavascriptInterface
+    public void removeStickerFromPack(String stickerId) {
+        if (stickerId == null || stickerId.isEmpty()) return;
+        executor.execute(() -> packManager.removeSticker(cleanStickerId(stickerId) + ".webp"));
+    }
+
+    private static String cleanStickerId(String stickerId) {
+        return stickerId.replaceAll("[^a-zA-Z0-9_]", "_");
+    }
+
     private String resolveRemoteUrl(String rawUrl) {
         if (rawUrl == null) return null;
         String resolved = rawUrl.trim();
@@ -117,7 +128,7 @@ public class WebAppInterface {
 
                 // Download sticker WebP to cache dir
                 File cacheDir = activity.getCacheDir();
-                String cleanId = (stickerId != null ? stickerId.replaceAll("[^a-zA-Z0-9_]", "_") : "sticker_" + System.currentTimeMillis());
+                String cleanId = (stickerId != null ? cleanStickerId(stickerId) : "sticker_" + System.currentTimeMillis());
                 File tempSticker = new File(cacheDir, cleanId + ".webp");
                 downloadUrlToFile(fullUrl, tempSticker);
 
@@ -137,15 +148,13 @@ public class WebAppInterface {
                     }
                 }
 
-                // Add to active sticker pack
-                String pName = (packName != null && !packName.trim().isEmpty()) ? packName : "TwitSticker";
-                String pAuthor = (author != null && !author.trim().isEmpty()) ? author : "gifsticker.site";
-
-                StickerPack pack = packManager.addStickerToPack("twitsticker_main", pName, pAuthor, tempSticker, emojis, tempSound);
+                StickerPack pack = packManager.addSticker(packName, author, tempSticker, emojis, tempSound);
+                tempSticker.delete();
+                if (tempSound != null) tempSound.delete();
                 Log.d(TAG, "Sticker added to pack! Total stickers in pack: " + pack.stickers.size() + " hasSound=" + (tempSound != null));
 
                 if (launchWhatsApp) {
-                    mainHandler.post(() -> packManager.addPackToWhatsApp(activity, "twitsticker_main"));
+                    mainHandler.post(() -> packManager.addPackToWhatsApp(activity, pack.identifier));
                 } else {
                     mainHandler.post(() -> Toast.makeText(activity, "Sticker saved to pack!", Toast.LENGTH_SHORT).show());
                 }
