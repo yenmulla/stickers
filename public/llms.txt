@@ -1,4 +1,4 @@
-# TwitSticker (gifsticker.site)
+# GifSticker (gifsticker.site)
 
 > Free online Twitter/X & social media video downloader (TikTok, Instagram Reels, Reddit, YouTube, Pinterest, Facebook, Imgur, GIPHY) and WhatsApp animated sticker maker. Download HD MP4 videos, photos, GIFs, and MP3 audio — or convert any clip into an official 512x512 transparent animated WhatsApp sticker under 500 KB in 1 click.
 
@@ -14,7 +14,7 @@
 - animated whatsapp sticker maker online / 512x512 animated webp sticker generator / whatsapp sticker 500kb compressor
 
 ## Main Tools & Dedicated Landing Pages
-- [TwitSticker Home (All-in-One Downloader & Sticker Maker)](https://gifsticker.site/)
+- [GifSticker Home (All-in-One Downloader & Sticker Maker)](https://gifsticker.site/)
 - [Twitter / X Video & GIF Downloader](https://gifsticker.site/twitter-video-downloader)
 - [All-in-One Social Media Video Downloader](https://gifsticker.site/social-media-video-downloader)
 - [TikTok Video & MP3 Downloader](https://gifsticker.site/tiktok-video-downloader)

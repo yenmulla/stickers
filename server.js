@@ -5,8 +5,6 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
-const http = require('http');
-const https = require('https');
 
 // Load local .env file automatically if present (without overriding existing OS env vars)
 (function loadLocalEnv() {
@@ -36,11 +34,14 @@ const https = require('https');
 const { resolveMedia, extractDownloadOptions, downloadWithYtDlp } = require('./services/twitterResolver');
 const { convertToSticker, MAX_WHATSAPP_SIZE } = require('./services/converter');
 const { SEO_SLUGS, renderSeoPage, renderSharedStickerPage } = require('./services/seoPages');
+const { assertPublicUrl, mediaHeaders, safeGet, safeMediaType } = require('./services/safeFetch');
+const { FREE_DAILY_LIMIT, deviceId, rateLimit, getQuota, claimSticker } = require('./services/clientLimits');
 const {
   getPublicConfig,
   optionalAuth,
   requireAuth,
   handleGetMe,
+  handleDeleteAccount,
   handlePaystackInitialize,
   handlePaystackVerify,
   handlePaystackManageLink,
@@ -156,6 +157,19 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(optionalAuth);
 
+// Baseline security headers for every response
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Content-Security-Policy', "frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'");
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  if (req.headers['x-forwarded-proto'] === 'https') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+  }
+  next();
+});
+
 // Serve signed Release APK before express.static so /download/twitsticker.apk is never shadowed or browser-cached
 app.get(['/download/twitsticker.apk', '/api/app/download'], (req, res) => {
   const apkPath = path.resolve(PUBLIC_DIR, 'download/twitsticker.apk');
@@ -174,13 +188,6 @@ app.get(['/download/twitsticker.apk', '/api/app/download'], (req, res) => {
   });
   const readStream = fs.createReadStream(apkPath);
   readStream.pipe(res);
-});
-
-// Baseline security & SEO headers
-app.use((req, res, next) => {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  next();
 });
 
 // Lightweight health/keep-warm endpoint (keeps Render free tier awake for Googlebot)
@@ -236,114 +243,6 @@ app.get(seoRoutePaths, (req, res) => {
   const query = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
   return res.redirect(301, '/' + query);
 });
-
-// In-memory sliding rate limiter (tier-aware: Pro users get higher limits)
-const ipRequestCounts = new Map();
-function rateLimit({ windowMs, max, proMax, message }) {
-  return (req, res, next) => {
-    const isPro = Boolean(req.user && req.user.isPro);
-    const effectiveMax = isPro && proMax ? proMax : max;
-    const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
-    const key = req.user ? `uid:${req.user.uid}` : `ip:${ip}`;
-    const now = Date.now();
-    let record = ipRequestCounts.get(key);
-    if (!record || now > record.resetTime) {
-      record = { count: 0, resetTime: now + windowMs };
-      ipRequestCounts.set(key, record);
-    }
-    record.count++;
-    if (record.count > effectiveMax) {
-      const waitSec = Math.max(1, Math.ceil((record.resetTime - now) / 1000));
-      res.set('Retry-After', String(waitSec));
-      return res.status(429).json({
-        error: message || `Too many requests. Please wait ${waitSec} seconds.`,
-        isPro
-      });
-    }
-    next();
-  };
-}
-
-// Daily free sticker quota (Free: 4 stickers/day, Pro: unlimited)
-const FREE_DAILY_STICKER_LIMIT = Math.max(1, parseInt(process.env.FREE_DAILY_LIMIT || '4', 10));
-const dailyStickerUsage = new Map(); // key -> { date: 'YYYY-MM-DD', count: number }
-
-function getUtcDateKey() {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function getNextUtcMidnightIso() {
-  const now = new Date();
-  const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0));
-  return next.toISOString();
-}
-
-function getQuotaKeys(req) {
-  const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
-  const keys = [`ip:${ip}`];
-  if (req.user && req.user.uid) {
-    keys.push(`uid:${req.user.uid}`);
-  }
-  return keys;
-}
-
-function getDailyQuotaStatus(req) {
-  const isPro = Boolean(req.user && req.user.isPro);
-  const today = getUtcDateKey();
-  if (isPro) {
-    return {
-      isPro: true,
-      limit: null,
-      used: 0,
-      remaining: null,
-      date: today,
-      resetsAt: getNextUtcMidnightIso()
-    };
-  }
-  const keys = getQuotaKeys(req);
-  let used = 0;
-  for (const key of keys) {
-    const rec = dailyStickerUsage.get(key);
-    if (rec && rec.date === today && rec.count > used) {
-      used = rec.count;
-    }
-  }
-  return {
-    isPro: false,
-    limit: FREE_DAILY_STICKER_LIMIT,
-    used,
-    remaining: Math.max(0, FREE_DAILY_STICKER_LIMIT - used),
-    date: today,
-    resetsAt: getNextUtcMidnightIso()
-  };
-}
-
-function incrementDailyUsage(req) {
-  if (req.user && req.user.isPro) return getDailyQuotaStatus(req);
-  const today = getUtcDateKey();
-  const keys = getQuotaKeys(req);
-  for (const key of keys) {
-    const rec = dailyStickerUsage.get(key);
-    if (!rec || rec.date !== today) {
-      dailyStickerUsage.set(key, { date: today, count: 1 });
-    } else {
-      rec.count += 1;
-    }
-  }
-  return getDailyQuotaStatus(req);
-}
-
-// Memory leak safeguard: sweep rate limiter & stale daily quota records every 5 minutes
-setInterval(() => {
-  const now = Date.now();
-  for (const [ip, record] of ipRequestCounts.entries()) {
-    if (now > record.resetTime) ipRequestCounts.delete(ip);
-  }
-  const today = getUtcDateKey();
-  for (const [key, rec] of dailyStickerUsage.entries()) {
-    if (rec.date !== today) dailyStickerUsage.delete(key);
-  }
-}, 5 * 60 * 1000);
 
 // Priority single-worker conversion queue (Pro users jump ahead of free jobs)
 class ConversionQueue {
@@ -452,26 +351,30 @@ function touchCachedFiles(stickerId) {
 }
 
 // 0. Public Auth & Billing Config (exposes only public Firebase Web SDK config & Paystack plan tiers)
+app.use('/api', deviceId);
 app.get('/api/config/public', (req, res) => {
   res.json({
     ...getPublicConfig(),
-    freeDailyLimit: FREE_DAILY_STICKER_LIMIT
+    freeDailyLimit: FREE_DAILY_LIMIT
   });
 });
 
 // Quota: Return remaining daily free sticker generations (or unlimited for Pro)
 app.get('/api/quota', (req, res) => {
-  res.json(getDailyQuotaStatus(req));
+  res.json(getQuota(req));
 });
 
 // Auth: Return fresh user profile + Pro status from Firebase Admin
 app.get('/api/auth/me', requireAuth, handleGetMe);
 
+// Auth: Permanently delete the signed-in account
+app.post('/api/auth/delete-account', rateLimit({ windowMs: 60 * 1000, max: 5, message: 'Too many attempts. Please wait a minute.' }), requireAuth, handleDeleteAccount);
+
 // Billing (Paystack): Initialize hosted Checkout / Subscription for 1 Month / 6 Months / 1 Year Pro
 app.post('/api/billing/paystack/initialize', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 30, message: 'Too many checkout requests. Please wait a minute.' }), requireAuth, handlePaystackInitialize);
 
 // Billing (Paystack): Verify transaction immediately upon redirect back from Paystack
-app.post('/api/billing/paystack/verify', requireAuth, handlePaystackVerify);
+app.post('/api/billing/paystack/verify', rateLimit({ windowMs: 60 * 1000, max: 15, message: 'Too many checks. Please wait a minute.' }), requireAuth, handlePaystackVerify);
 
 // Billing (Paystack): Generate hosted subscription management link
 app.post('/api/billing/paystack/manage-link', requireAuth, handlePaystackManageLink);
@@ -492,111 +395,68 @@ app.post('/api/extract', rateLimit({ windowMs: 60 * 1000, max: 30, proMax: 120, 
   }
 });
 
-// 1.1 Media Proxy endpoint (bypasses CDN 403 hotlinking blocks for video/GIF previews)
-app.get('/api/proxy-media', (req, res) => {
-  const mediaUrl = req.query.url;
-  if (!mediaUrl || typeof mediaUrl !== 'string') {
-    return res.status(400).send('Missing url parameter');
-  }
+/**
+ * Streams an outside image, video or sound to the visitor. Anything else (web pages, scripts, SVG) is refused:
+ * served from our domain it could run as our own page and read a visitor's saved login.
+ */
+async function streamRemoteMedia(req, res, mediaUrl, { extHint = '', filename = '' } = {}) {
+  let upstreamReq = null;
+  res.on('close', () => { if (upstreamReq) upstreamReq.destroy(); });
 
-  let parsed;
   try {
-    parsed = new URL(mediaUrl);
-  } catch (e) {
-    return res.status(400).send('Invalid url');
-  }
-
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return res.status(400).send('Invalid protocol');
-  }
-
-  const client = parsed.protocol === 'https:' ? https : http;
-  const isTwitterCdn = parsed.hostname.includes('twimg.com') || parsed.hostname.includes('twitter.com') || parsed.hostname.includes('x.com');
-
-  function makeProxyRequest(attemptMode = 'default') {
-    const headers = {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-      'Accept': 'image/avif,image/webp,image/apng,image/gif,video/*,*/*;q=0.8'
-    };
-
-    if (attemptMode === 'default' && isTwitterCdn) {
-      headers['Referer'] = 'https://twitter.com/';
-    } else if (attemptMode === 'alternate' && !isTwitterCdn) {
-      headers['Referer'] = `${parsed.origin}/`;
+    let upstream;
+    for (const attemptMode of ['default', 'alternate']) {
+      upstream = await safeGet(mediaUrl, {
+        headers: parsed => ({
+          ...mediaHeaders(parsed, attemptMode),
+          ...(req.headers.range && !filename ? { Range: req.headers.range } : {})
+        }),
+        onRequest: r => { upstreamReq = r; }
+      });
+      if (upstream.res.statusCode !== 403 || attemptMode === 'alternate') break;
+      upstream.res.resume(); // retry with a different Referer
     }
 
-    if (req.headers.range) {
-      headers['Range'] = req.headers.range;
+    const { res: media, url: finalUrl } = upstream;
+    if (![200, 206].includes(media.statusCode)) {
+      media.resume();
+      return res.status(media.statusCode === 416 ? 416 : 502).type('text/plain').send('The media server refused this file');
+    }
+    const contentType = safeMediaType(media.headers['content-type'], finalUrl, extHint);
+    if (!contentType) {
+      media.destroy();
+      return res.status(415).type('text/plain').send('This link is not an image, video or sound');
     }
 
-    const proxyReq = client.request(mediaUrl, { method: 'GET', headers }, proxyRes => {
-      // Follow redirects
-      if (proxyRes.statusCode >= 300 && proxyRes.statusCode < 400 && proxyRes.headers.location) {
-        let nextUrl = proxyRes.headers.location;
-        if (!nextUrl.startsWith('http')) {
-          nextUrl = new URL(nextUrl, mediaUrl).toString();
-        }
-        return res.redirect(`/api/proxy-media?url=${encodeURIComponent(nextUrl)}`);
-      }
-
-      // Retry with alternate Referer if 403 Forbidden
-      if (proxyRes.statusCode === 403 && attemptMode === 'default') {
-        proxyRes.resume();
-        return makeProxyRequest('alternate');
-      }
-
-      const fallbackType = /\.gif(\?|$)/i.test(mediaUrl)
-        ? 'image/gif'
-        : (/\.webp(\?|$)/i.test(mediaUrl) ? 'image/webp' : 'video/mp4');
-
-      const responseHeaders = {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Headers': 'Range, Origin, Content-Type, Accept',
-        'Content-Type': proxyRes.headers['content-type'] || fallbackType,
-        'Accept-Ranges': 'bytes'
-      };
-
-      if (proxyRes.headers['content-range']) {
-        responseHeaders['Content-Range'] = proxyRes.headers['content-range'];
-      }
-      if (proxyRes.headers['content-length']) {
-        responseHeaders['Content-Length'] = proxyRes.headers['content-length'];
-      }
-
-      res.writeHead(proxyRes.statusCode, responseHeaders);
-      proxyRes.pipe(res);
-    });
-
-    proxyReq.on('error', err => {
-      // Quietly ignore normal client aborts / socket resets
-      if (err.code === 'ECONNRESET' || err.code === 'EPIPE' || err.message?.includes('socket hang up') || err.message?.includes('premature close')) {
-        return;
-      }
-      console.warn('Proxy media notice:', err.message);
-      if (!res.headersSent) {
-        res.status(502).send('Failed to proxy media');
-      }
-    });
-
-    req.on('close', () => {
-      try { proxyReq.destroy(); } catch (e) {}
-    });
-
-    proxyReq.end();
+    res.status(media.statusCode);
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    for (const name of ['content-range', 'content-length', 'content-encoding']) {
+      if (media.headers[name]) res.setHeader(name, media.headers[name]);
+    }
+    if (filename) {
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('Cache-Control', 'no-store');
+    } else {
+      res.setHeader('Accept-Ranges', 'bytes');
+    }
+    media.on('error', () => res.destroy());
+    media.pipe(res);
+  } catch (err) {
+    if (res.headersSent || res.destroyed) return res.destroy();
+    if (err.code === 'BLOCKED_URL') return res.status(400).type('text/plain').send(err.message);
+    console.warn('[Media] Proxy notice:', err.message);
+    res.status(502).type('text/plain').send('Could not load this media');
   }
-
-  makeProxyRequest('default');
-});
-
-// Helper: basic SSRF guard for user-supplied media URLs
-function isBlockedHost(hostname) {
-  const h = (hostname || '').toLowerCase();
-  if (!h || h === 'localhost' || h === '0.0.0.0' || h === '::1' || h === '[::1]') return true;
-  if (h.startsWith('127.') || h.startsWith('10.') || h.startsWith('192.168.') || h.startsWith('169.254.')) return true;
-  if (/^172\.(1[6-9]|2\d|3[01])\./.test(h)) return true;
-  if (h.endsWith('.local') || h.endsWith('.internal')) return true;
-  return false;
 }
+
+// 1.1 Media Proxy endpoint (bypasses CDN 403 hotlinking blocks for video/GIF previews)
+app.get('/api/proxy-media', rateLimit({ windowMs: 60 * 1000, max: 240, proMax: 600, message: 'Too many previews. Please wait a moment.' }), (req, res) => {
+  if (typeof req.query.url !== 'string' || !req.query.url) {
+    return res.status(400).type('text/plain').send('Missing url parameter');
+  }
+  return streamRemoteMedia(req, res, req.query.url);
+});
 
 function sanitizeDownloadFilename(name, ext) {
   const cleanExt = (ext || 'mp4').toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp4';
@@ -636,14 +496,10 @@ app.get('/api/media/download', rateLimit({ windowMs: 60 * 1000, max: 20, proMax:
 
   // Path A: yt-dlp merge (adaptive HD video+audio or MP3 audio extraction)
   if (needsMerge && sourceUrl) {
-    let parsedSource;
     try {
-      parsedSource = new URL(sourceUrl);
+      await assertPublicUrl(sourceUrl);
     } catch (e) {
-      return res.status(400).json({ error: 'Invalid sourceUrl' });
-    }
-    if ((parsedSource.protocol !== 'http:' && parsedSource.protocol !== 'https:') || isBlockedHost(parsedSource.hostname)) {
-      return res.status(400).json({ error: 'Blocked or invalid source URL' });
+      return res.status(400).json({ error: e.message });
     }
 
     const tempBase = `dl-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
@@ -700,115 +556,19 @@ app.get('/api/media/download', rateLimit({ windowMs: 60 * 1000, max: 20, proMax:
     return res.status(400).json({ error: 'Missing url parameter' });
   }
 
-  function streamDirect(targetUrl, hops = 0, attemptMode = 'default') {
-    if (hops > 5) {
-      if (!res.headersSent) res.status(502).send('Too many redirects');
-      return;
-    }
-
-    let parsed;
-    try {
-      parsed = new URL(targetUrl);
-    } catch (e) {
-      if (!res.headersSent) res.status(400).send('Invalid url');
-      return;
-    }
-
-    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || isBlockedHost(parsed.hostname)) {
-      if (!res.headersSent) res.status(400).send('Invalid or blocked URL');
-      return;
-    }
-
-    const client = parsed.protocol === 'https:' ? https : http;
-    const isTwitterCdn = parsed.hostname.includes('twimg.com') || parsed.hostname.includes('twitter.com') || parsed.hostname.includes('x.com');
-    const headers = {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-      'Accept': '*/*'
-    };
-    if (attemptMode === 'default' && isTwitterCdn) {
-      headers['Referer'] = 'https://twitter.com/';
-    } else if (attemptMode === 'alternate') {
-      headers['Referer'] = `${parsed.origin}/`;
-    }
-
-    const proxyReq = client.request(targetUrl, { method: 'GET', headers }, proxyRes => {
-      if (proxyRes.statusCode >= 300 && proxyRes.statusCode < 400 && proxyRes.headers.location) {
-        proxyRes.resume();
-        const nextUrl = proxyRes.headers.location.startsWith('http')
-          ? proxyRes.headers.location
-          : new URL(proxyRes.headers.location, targetUrl).toString();
-        return streamDirect(nextUrl, hops + 1, attemptMode);
-      }
-
-      if (proxyRes.statusCode === 403 && attemptMode === 'default') {
-        proxyRes.resume();
-        return streamDirect(targetUrl, hops, 'alternate');
-      }
-
-      if (proxyRes.statusCode >= 400) {
-        proxyRes.resume();
-        if (!res.headersSent) res.status(proxyRes.statusCode).send('Upstream media server rejected the download');
-        return;
-      }
-
-      const fallbackType = requestedExt === 'gif'
-        ? 'image/gif'
-        : (requestedExt === 'jpg' || requestedExt === 'jpeg'
-          ? 'image/jpeg'
-          : (requestedExt === 'png'
-            ? 'image/png'
-            : (requestedExt === 'webp' ? 'image/webp' : 'video/mp4')));
-
-      const responseHeaders = {
-        'Content-Type': proxyRes.headers['content-type'] || fallbackType,
-        'Content-Disposition': `attachment; filename="${filename}"`,
-        'Cache-Control': 'no-store'
-      };
-      if (proxyRes.headers['content-length']) {
-        responseHeaders['Content-Length'] = proxyRes.headers['content-length'];
-      }
-
-      res.writeHead(200, responseHeaders);
-      proxyRes.pipe(res);
-    });
-
-    proxyReq.on('error', err => {
-      if (err.code === 'ECONNRESET' || err.code === 'EPIPE') return;
-      console.warn('[Media Download] Stream error:', err.message);
-      if (!res.headersSent) res.status(502).send('Failed to download media');
-    });
-
-    req.on('close', () => {
-      try { proxyReq.destroy(); } catch (e) {}
-    });
-
-    proxyReq.end();
-  }
-
-  streamDirect(directUrl);
+  return streamRemoteMedia(req, res, directUrl, { extHint: requestedExt, filename });
 });
 
 // 2. Convert to WhatsApp sticker
 app.post('/api/convert', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 60, message: 'Too many conversion requests. Please wait a moment.' }), uploadSingleMedia, async (req, res) => {
   let tempUploadedFile = null;
   let tempUploadedSoundFile = null;
+  let claim = { undo() {} };
   try {
     if (req.soundFile) {
       tempUploadedSoundFile = req.soundFile.path;
     }
     const isPro = Boolean(req.user && req.user.isPro);
-
-    // Enforce daily free sticker limit (4/day for Free, unlimited for Pro)
-    if (!isPro) {
-      const quota = getDailyQuotaStatus(req);
-      if (quota.remaining <= 0) {
-        return res.status(429).json({
-          error: `You've used all ${FREE_DAILY_STICKER_LIMIT} free stickers for today. Upgrade to TwitSticker Pro for unlimited stickers!`,
-          code: 'DAILY_LIMIT_REACHED',
-          quota
-        });
-      }
-    }
 
     let inputSource = null;
     let inputKey = null;
@@ -821,8 +581,8 @@ app.post('/api/convert', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 60, m
       } catch (e) {
         inputKey = 'upload_' + Date.now();
       }
-    } else if (req.body.videoUrl) {
-      inputSource = req.body.videoUrl;
+    } else if (typeof req.body.videoUrl === 'string' && req.body.videoUrl) {
+      inputSource = req.body.videoUrl.trim();
       // If client passed /api/proxy-media?url=..., extract the real target URL
       if (inputSource.includes('/api/proxy-media?url=')) {
         try {
@@ -831,9 +591,17 @@ app.post('/api/convert', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 60, m
           if (unwrapped) inputSource = unwrapped;
         } catch (e) {}
       }
-      // If local relative URL, map to absolute path
-      if (inputSource.startsWith('/') && !inputSource.startsWith('//')) {
-        inputSource = path.join(PUBLIC_DIR, inputSource);
+      const sample = inputSource.match(/^\/samples\/([\w-]+\.\w+)$/);
+      if (sample) {
+        // The only files on this server that may be converted are the bundled samples
+        inputSource = path.join(PUBLIC_DIR, 'samples', sample[1]);
+        if (!fs.existsSync(inputSource)) return res.status(400).json({ error: 'Sample not found' });
+      } else {
+        try {
+          await assertPublicUrl(inputSource);
+        } catch (e) {
+          return res.status(400).json({ error: e.message });
+        }
       }
       inputKey = inputSource;
     } else {
@@ -871,7 +639,7 @@ app.post('/api/convert', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 60, m
 
     if (requestedSound && !isPro) {
       return res.status(403).json({
-        error: 'Stickers with sound require TwitSticker Pro.',
+        error: 'Stickers with sound require GifSticker Pro.',
         code: 'PRO_REQUIRED'
       });
     }
@@ -883,7 +651,7 @@ app.post('/api/convert', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 60, m
 
     if (usesProEffects && !isPro) {
       return res.status(403).json({
-        error: 'Creative studio effects (text overlays, borders, boomerang/reverse) require TwitSticker Pro.',
+        error: 'Creative studio effects (text overlays, borders, boomerang/reverse) require GifSticker Pro.',
         code: 'PRO_REQUIRED'
       });
     }
@@ -908,7 +676,7 @@ app.post('/api/convert', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 60, m
     let emojis = ['🔥', '✨'];
     if (req.body.emojis) {
       if (Array.isArray(req.body.emojis)) emojis = req.body.emojis;
-      else emojis = req.body.emojis.split(/[\s,]+/).filter(Boolean);
+      else emojis = String(req.body.emojis).split(/[\s,]+/).filter(Boolean);
     }
 
     // Custom EXIF pack name & author are Pro-only; free users get default TwitSticker branding
@@ -937,6 +705,21 @@ app.post('/api/convert', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 60, m
       metadata
     });
 
+    // Enforce the daily free sticker limit (unlimited for Pro). Making the same sticker again is free.
+    claim = claimSticker(req, stickerId);
+    if (!claim.ok) {
+      const quota = getQuota(req);
+      return res.status(429).json(quota.networkLimited ? {
+        error: 'Too many free stickers were made from your network today. Sign in with a confirmed email address to get your own daily stickers.',
+        code: 'NETWORK_LIMIT_REACHED',
+        quota
+      } : {
+        error: `You've used all ${FREE_DAILY_LIMIT} free stickers for today. Upgrade to GifSticker Pro for unlimited stickers!`,
+        code: 'DAILY_LIMIT_REACHED',
+        quota
+      });
+    }
+
     const outputFilename = `${stickerId}.webp`;
     const outputPath = path.join(STICKERS_DIR, outputFilename);
     const packPath = path.join(STICKERS_DIR, `${stickerId}.wastickers`);
@@ -957,7 +740,7 @@ app.post('/api/convert', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 60, m
         const stat = fs.statSync(outputPath);
         if (stat.size > 1000) {
           touchCachedFiles(stickerId);
-          const quota = incrementDailyUsage(req);
+          const quota = getQuota(req);
           const hasSound = includeSound && fs.existsSync(soundPath) && fs.statSync(soundPath).size > 64;
           const soundStat = hasSound ? fs.statSync(soundPath) : null;
           let soundSkippedReason = null;
@@ -1001,7 +784,7 @@ app.post('/api/convert', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 60, m
       console.log(`[IN-FLIGHT JOIN] Joining active conversion for sticker ${stickerId}`);
       const result = await inFlightConversions.get(stickerId);
       touchCachedFiles(stickerId);
-      const quota = incrementDailyUsage(req);
+      const quota = getQuota(req);
       const hasSound = Boolean(result.hasSound);
       return res.json({
         success: true,
@@ -1080,7 +863,7 @@ app.post('/api/convert', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 60, m
       console.warn('Could not write metadata JSON:', metaErr);
     }
 
-    const quota = incrementDailyUsage(req);
+    const quota = getQuota(req);
 
     res.json({
       success: true,
@@ -1105,6 +888,7 @@ app.post('/api/convert', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 60, m
       quota
     });
   } catch (err) {
+    claim.undo(); // a sticker that couldn't be made doesn't use up the allowance
     console.error('Conversion error:', err);
     if (err.status === 429) {
       res.set('Retry-After', '10');
@@ -1124,6 +908,13 @@ app.post('/api/convert', rateLimit({ windowMs: 60 * 1000, max: 15, proMax: 60, m
       } catch (e) {}
     }
   }
+});
+
+// Sticker IDs are always 24 hex characters; anything else never reaches the file system
+app.param('id', (req, res, next, id) => {
+  if (/^[a-f0-9]{24}$/.test(id)) return next();
+  if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'Sticker not found' });
+  return res.redirect('/?notfound=1');
 });
 
 // 3. Download Sticker endpoint
@@ -1236,7 +1027,7 @@ app.get(['/sticker/:id', '/s/:id'], (req, res) => {
   const { id } = req.params;
   const stickerPath = path.resolve(STICKERS_DIR, `${id}.webp`);
   if (!fs.existsSync(stickerPath)) {
-    return res.redirect('/?notfound=' + encodeURIComponent(id));
+    return res.redirect('/?notfound=1');
   }
 
   touchCachedFiles(id);
@@ -1247,13 +1038,13 @@ app.get(['/sticker/:id', '/s/:id'], (req, res) => {
 
     // Read metadata if available
     const metaPath = path.resolve(STICKERS_DIR, `${id}.json`);
-    let title = 'WhatsApp Animated Sticker | TwitSticker';
+    let title = 'WhatsApp Animated Sticker | GifSticker';
     let desc = 'Check out this animated WhatsApp sticker! Tap to view, download, or add directly to WhatsApp.';
     if (fs.existsSync(metaPath)) {
       try {
         const info = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
         if (info.metadata && info.metadata.packName) {
-          title = `${info.metadata.packName} - WhatsApp Sticker | TwitSticker`;
+          title = `${info.metadata.packName} - WhatsApp Sticker | GifSticker`;
         }
       } catch (e) {}
     }
@@ -1307,111 +1098,8 @@ app.get('/api/samples', (req, res) => {
   res.json({ samples });
 });
 
-// 5. Play Store Closed Alpha Tester Email Signup (writes to Firestore + local JSON backup)
-const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || process.env.FIREBASE_WEB_PROJECT_ID || 'app-92db9b7e';
-const FIREBASE_API_KEY = process.env.FIREBASE_API_KEY || process.env.FIREBASE_WEB_API_KEY || '';
-const ALPHA_TESTERS_FILE = path.join(__dirname, 'alpha-testers.json');
-
-function saveAlphaTesterLocal(entry) {
-  let list = [];
-  try {
-    if (fs.existsSync(ALPHA_TESTERS_FILE)) {
-      list = JSON.parse(fs.readFileSync(ALPHA_TESTERS_FILE, 'utf8'));
-      if (!Array.isArray(list)) list = [];
-    }
-  } catch (e) {
-    list = [];
-  }
-  const existingIdx = list.findIndex(item => item.email === entry.email);
-  if (existingIdx >= 0) {
-    list[existingIdx] = { ...list[existingIdx], ...entry, updatedAt: new Date().toISOString() };
-  } else {
-    list.push(entry);
-  }
-  fs.writeFileSync(ALPHA_TESTERS_FILE, JSON.stringify(list, null, 2), 'utf8');
-}
-
-function writeAlphaTesterToFirestore(entry) {
-  return new Promise((resolve) => {
-    const docId = entry.email.replace(/[^a-z0-9@._-]/gi, '_').slice(0, 120);
-    const payload = JSON.stringify({
-      fields: {
-        email: { stringValue: entry.email },
-        status: { stringValue: 'pending' },
-        source: { stringValue: entry.source || 'website_popup' },
-        createdAt: { timestampValue: entry.createdAt }
-      }
-    });
-
-    const req = https.request(
-      {
-        hostname: 'firestore.googleapis.com',
-        path: `/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/alpha_testers/${encodeURIComponent(docId)}?key=${FIREBASE_API_KEY}`,
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          'Content-Length': Buffer.byteLength(payload)
-        },
-        timeout: 8000
-      },
-      (res) => {
-        let body = '';
-        res.on('data', chunk => (body += chunk));
-        res.on('end', () => {
-          resolve({ ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, body });
-        });
-      }
-    );
-
-    req.on('error', (err) => resolve({ ok: false, error: err.message }));
-    req.on('timeout', () => {
-      req.destroy();
-      resolve({ ok: false, error: 'timeout' });
-    });
-    req.write(payload);
-    req.end();
-  });
-}
-
-app.post('/api/alpha-signup', rateLimit({ windowMs: 60 * 1000, max: 15, message: 'Too many signup requests. Please wait a minute.' }), async (req, res) => {
-  try {
-    const rawEmail = (req.body && req.body.email ? String(req.body.email) : '').trim().toLowerCase();
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!rawEmail || !emailRegex.test(rawEmail)) {
-      return res.status(400).json({ error: 'Please provide a valid Google Play Store email address.' });
-    }
-
-    const entry = {
-      email: rawEmail,
-      status: 'pending',
-      source: (req.body && req.body.source ? String(req.body.source) : 'website_popup').slice(0, 100),
-      createdAt: new Date().toISOString()
-    };
-
-    // Persist locally as guaranteed backup
-    saveAlphaTesterLocal(entry);
-
-    // Write to Cloud Firestore if not already saved by client
-    let firestoreResult = { ok: Boolean(req.body && req.body.clientFirestoreSaved), via: 'client' };
-    if (!firestoreResult.ok) {
-      firestoreResult = await writeAlphaTesterToFirestore(entry);
-    }
-
-    return res.json({
-      success: true,
-      email: rawEmail,
-      storedInFirestore: Boolean(firestoreResult.ok),
-      firestoreStatus: firestoreResult.status || null,
-      officialSender: 'updates@gifsticker.site'
-    });
-  } catch (err) {
-    console.error('[AlphaSignup] Error:', err);
-    return res.status(500).json({ error: 'Failed to save alpha tester email.' });
-  }
-});
-
 // Health Check endpoint with memory & queue stats for monitoring
-app.get(['/healthz', '/api/health'], (req, res) => {
+app.get('/api/health', (req, res) => {
   const mem = process.memoryUsage();
   res.json({
     status: 'ok',
@@ -1438,33 +1126,65 @@ app.get('/api/network-info', (req, res) => {
 });
 
 // Cleanup old stickers and temporary uploads periodically (every 5 minutes)
-function cleanDirectory(dir, maxAgeMs) {
-  if (!fs.existsSync(dir)) return;
-  fs.readdir(dir, (err, files) => {
-    if (err || !files) return;
-    const now = Date.now();
-    files.forEach(file => {
-      if (file === '.gitkeep') return;
-      const filePath = path.join(dir, file);
-      fs.stat(filePath, (err, stats) => {
-        if (!err && (now - stats.mtimeMs) > maxAgeMs) {
-          fs.unlink(filePath, () => {});
-        }
-      });
-    });
-  });
+const STICKER_RETENTION_MS = Math.max(1, parseInt(process.env.STICKER_RETENTION_HOURS || '168', 10)) * 60 * 60 * 1000;
+const MAX_STICKER_STORAGE_BYTES = Math.max(50, parseInt(process.env.MAX_STICKER_STORAGE_MB || '1024', 10)) * 1024 * 1024;
+const TEMP_FILE_MAX_AGE_MS = 15 * 60 * 1000;
+
+async function listFiles(dir) {
+  const names = (await fs.promises.readdir(dir)).filter(name => name !== '.gitkeep');
+  const files = await Promise.all(names.map(async name => {
+    const filePath = path.join(dir, name);
+    const stats = await fs.promises.stat(filePath).catch(() => null);
+    return stats && stats.isFile() ? { name, filePath, size: stats.size, usedAt: stats.mtimeMs } : null;
+  }));
+  return files.filter(Boolean);
+}
+
+const removeFiles = files => Promise.all(files.map(f => fs.promises.unlink(f.filePath).catch(() => {})));
+
+/**
+ * Keeps stickers (and so shared links) for a week after their last use, or less if the disk allowance runs out,
+ * in which case the longest-unused stickers go first.
+ */
+async function cleanStickers() {
+  const now = Date.now();
+  const stickers = new Map(); // sticker ID -> its files
+  const leftovers = [];
+  for (const file of await listFiles(STICKERS_DIR)) {
+    const match = file.name.match(/^([a-f0-9]{24})\.(webp|wastickers|json|opus)$/);
+    if (!match) {
+      if (now - file.usedAt > TEMP_FILE_MAX_AGE_MS) leftovers.push(file);
+      continue;
+    }
+    if (!stickers.has(match[1])) stickers.set(match[1], { files: [], size: 0, usedAt: 0 });
+    const sticker = stickers.get(match[1]);
+    sticker.files.push(file);
+    sticker.size += file.size;
+    sticker.usedAt = Math.max(sticker.usedAt, file.usedAt);
+  }
+
+  let total = 0;
+  const expired = [];
+  for (const sticker of [...stickers.values()].sort((a, b) => b.usedAt - a.usedAt)) {
+    total += sticker.size;
+    if (now - sticker.usedAt > STICKER_RETENTION_MS || total > MAX_STICKER_STORAGE_BYTES) expired.push(...sticker.files);
+  }
+  await removeFiles([...leftovers, ...expired]);
+}
+
+async function cleanUploads() {
+  const now = Date.now();
+  await removeFiles((await listFiles(UPLOADS_DIR)).filter(f => now - f.usedAt > TEMP_FILE_MAX_AGE_MS));
 }
 
 setInterval(() => {
-  // Clean sticker cache older than 2 hours of inactivity (LRU)
-  cleanDirectory(STICKERS_DIR, 2 * 60 * 60 * 1000);
-  // Clean temporary uploads older than 15 minutes
-  cleanDirectory(UPLOADS_DIR, 15 * 60 * 1000);
+  cleanStickers().catch(err => console.warn('[Cleanup] Stickers:', err.message));
+  cleanUploads().catch(err => console.warn('[Cleanup] Uploads:', err.message));
 }, 5 * 60 * 1000);
 
 app.listen(PORT, HOST, () => {
   console.log(`\n==================================================`);
-  console.log(`🚀 TwitSticker Server is running!`);
+  console.log(`🚀 GifSticker Server is running!`);
   console.log(`--------------------------------------------------`);
   console.log(`• Local:   http://localhost:${PORT}`);
   const addresses = getNetworkAddresses();

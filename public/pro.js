@@ -1,6 +1,7 @@
-// TwitSticker Pro — Firebase Auth + Paystack Checkout & Subscriptions
+// GifSticker Pro — Firebase Auth + Paystack Checkout & Subscriptions
 (function () {
   const PRO_HINT_KEY = 'twitsticker_is_pro_v1';
+  const MIN_NEW_PASSWORD_LENGTH = 8;
 
   const DEFAULT_PLANS = [
     { id: 'monthly', label: '1 Month', price: '$1.49' },
@@ -16,6 +17,7 @@
     plan: 'free',
     hasSubscriptionManage: false,
     selectedPlanId: 'yearly',
+    nativeGoogleAction: null, // what to do with the next Google login from the Android app, when it isn't a sign-in
     quota: { isPro: false, limit: 4, used: 0, remaining: 4 },
     listeners: []
   };
@@ -143,12 +145,12 @@
   let welcomeAnimRaf = null;
 
   function formatPlanDisplayName(planCode) {
-    if (!planCode) return 'TwitSticker Pro · Active';
+    if (!planCode) return 'GifSticker Pro · Active';
     const p = String(planCode).toLowerCase();
     if (p.includes('year')) return '1 Year Pro · Active';
     if (p.includes('6month')) return '6 Months Pro · Active';
     if (p.includes('month')) return '1 Month Pro · Active';
-    return 'TwitSticker Pro · Active';
+    return 'GifSticker Pro · Active';
   }
 
   function startWelcomeConfetti() {
@@ -340,10 +342,194 @@
     if (el) el.classList.add('hidden');
   }
 
+  /** Shows a message in one of the pop-ups' message boxes, or hides the box when there is none. */
+  function setBoxText(id, text) {
+    const box = document.getElementById(id);
+    if (!box) return;
+    box.textContent = text || '';
+    box.classList.toggle('hidden', !text);
+  }
+
   function openAuthModal() {
-    const errBox = document.getElementById('authModalError');
-    if (errBox) errBox.classList.add('hidden');
+    setBoxText('authModalError', '');
+    setBoxText('authModalNotice', '');
     openModal('authModal');
+  }
+
+  function auth() {
+    return window.firebase.auth();
+  }
+
+  /** Plain wording for login problems. Never says whether an email address has an account here. */
+  function describeAuthError(err, fallback) {
+    switch (err && err.code) {
+      case 'auth/invalid-credential':
+      case 'auth/invalid-login-credentials':
+      case 'auth/wrong-password':
+      case 'auth/user-not-found':
+        return 'Wrong email or password. If you usually sign in with Google, use the Google button.';
+      case 'auth/invalid-email':
+        return 'Enter a valid email address.';
+      case 'auth/email-already-in-use':
+        return 'Could not create an account with this email. Try signing in or resetting your password.';
+      case 'auth/weak-password':
+      case 'auth/password-does-not-meet-requirements':
+        return 'Choose a stronger password with at least 8 characters.';
+      case 'auth/too-many-requests':
+        return 'Too many attempts. Please wait a few minutes and try again.';
+      case 'auth/network-request-failed':
+        return 'Could not reach the login service. Check your connection and try again.';
+      case 'auth/user-disabled':
+        return 'This account is disabled. Please email support@gifsticker.site.';
+      case 'auth/user-mismatch':
+        return 'Please choose the same Google account you are signed in with.';
+      case 'auth/popup-closed-by-user':
+      case 'auth/cancelled-popup-request':
+        return '';
+      case 'auth/popup-blocked':
+        return 'Your browser blocked the Google window. Allow pop-ups for this site and try again.';
+      default:
+        console.warn('[TwitPro] Auth error:', err);
+        return fallback;
+    }
+  }
+
+  function isNativeAndroid() {
+    return Boolean(window.TwitStickerNative) || /TwitStickerApp/i.test(navigator.userAgent || '');
+  }
+
+  function usesPassword(user) {
+    return user.providerData.some(p => p && p.providerId === 'password');
+  }
+
+  async function signOut() {
+    if (!proState.firebaseInitialized) return;
+    await auth().signOut();
+    try { window.TwitStickerNative?.signOutGoogle?.(); } catch (e) {}
+  }
+
+  // ---------- Account pop-up: email confirmation and account deletion ----------
+
+  function renderAccountModal() {
+    const user = proState.user;
+    if (!user) return closeModal('accountModal');
+    setBoxText('accountEmail', user.email || user.displayName || '');
+    setBoxText('accountPlan', proState.isPro
+      ? formatPlanDisplayName(proState.plan)
+      : `Free plan · ${proState.quota?.limit || 4} stickers a day`);
+    document.getElementById('accountVerifyBox')?.classList.toggle('hidden', user.emailVerified || !user.email);
+    document.getElementById('accountDeletePassword')?.classList.toggle('hidden', !usesPassword(user));
+    document.getElementById('accountDeleteGoogleNote')?.classList.toggle('hidden', usesPassword(user));
+  }
+
+  function toggleDeleteForm(isOpen) {
+    document.getElementById('accountDeleteForm')?.classList.toggle('hidden', !isOpen);
+    document.getElementById('accountDeleteOpenBtn')?.classList.toggle('hidden', isOpen);
+    const passwordInput = document.getElementById('accountDeletePassword');
+    if (passwordInput) passwordInput.value = '';
+    setBoxText('accountDeleteError', '');
+    proState.nativeGoogleAction = null;
+  }
+
+  function openAccountModal() {
+    if (!proState.user) return openAuthModal();
+    toggleDeleteForm(false);
+    renderAccountModal();
+    openModal('accountModal');
+  }
+
+  /** For visitors whose network has used up its free stickers: a confirmed account has its own allowance. */
+  function openSignInOrVerify() {
+    if (proState.user) openAccountModal();
+    else openAuthModal();
+  }
+
+  async function sendVerificationEmail() {
+    try {
+      await proState.user.sendEmailVerification();
+      showToast('Confirmation link sent. Check your inbox and spam folder.');
+    } catch (err) {
+      showToast(describeAuthError(err, 'Could not send the confirmation email. Please try again later.'), true);
+    }
+  }
+
+  // The confirmation link opens in another tab or app, so check again when the visitor comes back
+  async function checkEmailConfirmed() {
+    const user = proState.user;
+    if (document.hidden || !user || user.emailVerified || !user.email) return;
+    try {
+      await user.reload();
+      if (!user.emailVerified) return;
+      await syncAccountStatus(true);
+      showToast('Email address confirmed. Thank you!');
+    } catch (e) {}
+  }
+
+  async function requestAccountDeletion() {
+    const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${await proState.user.getIdToken(true)}` };
+    const res = await fetch('/api/auth/delete-account', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ confirm: true })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error(data.error || 'Could not delete your account. Please try again.'), { isServerMessage: true });
+    await signOut();
+    closeModal('accountModal');
+    showToast('Your account has been deleted.');
+  }
+
+  function showDeletionError(err) {
+    setBoxText('accountDeleteError', err.isServerMessage
+      ? err.message
+      : describeAuthError(err, 'Could not delete your account. Please try again.').replace(/^Wrong email or password.*/, 'Wrong password.'));
+  }
+
+  function setDeleting(isDeleting) {
+    const btn = document.getElementById('accountDeleteBtn');
+    if (!btn) return;
+    btn.disabled = isDeleting;
+    btn.textContent = isDeleting ? 'Deleting...' : 'Delete account';
+  }
+
+  /** Asks who it is once more, then deletes. The server also refuses unless the login is recent. */
+  async function deleteAccount() {
+    const user = proState.user;
+    if (!user) return;
+    setBoxText('accountDeleteError', '');
+    if (!usesPassword(user) && isNativeAndroid()) {
+      if (typeof window.TwitStickerNative?.signInWithGoogle !== 'function') {
+        return setBoxText('accountDeleteError', 'Please update the TwitSticker app, or delete your account at gifsticker.site.');
+      }
+      proState.nativeGoogleAction = async credential => {
+        setDeleting(true);
+        try {
+          await user.reauthenticateWithCredential(credential);
+          await requestAccountDeletion();
+        } catch (err) {
+          showDeletionError(err);
+        } finally {
+          setDeleting(false);
+        }
+      };
+      window.TwitStickerNative.signInWithGoogle();
+      return;
+    }
+    setDeleting(true);
+    try {
+      if (usesPassword(user)) {
+        const password = document.getElementById('accountDeletePassword')?.value || '';
+        if (!password) return setBoxText('accountDeleteError', 'Enter your password to confirm.');
+        await user.reauthenticateWithCredential(window.firebase.auth.EmailAuthProvider.credential(user.email, password));
+      } else {
+        await user.reauthenticateWithPopup(new window.firebase.auth.GoogleAuthProvider());
+      }
+      await requestAccountDeletion();
+    } catch (err) {
+      showDeletionError(err);
+    } finally {
+      setDeleting(false);
+    }
   }
 
   function openUpgradeModal(reason) {
@@ -396,13 +582,14 @@
     if (mobileNavProPill) mobileNavProPill.classList.toggle('hidden', !proState.isPro);
     if (mobileAccountLoggedOut) mobileAccountLoggedOut.classList.toggle('hidden', Boolean(proState.user));
     if (mobileAccountLoggedIn) mobileAccountLoggedIn.classList.toggle('hidden', !proState.user);
+    renderAccountModal();
     if (proState.user) {
       if (mobileUserEmail) mobileUserEmail.textContent = proState.user.displayName || proState.user.email || 'Account';
       if (mobileMenuProBadge) mobileMenuProBadge.classList.toggle('hidden', !proState.isPro);
       if (mobileAccountPlanText) {
         mobileAccountPlanText.textContent = proState.isPro
           ? 'Pro Member · Unlimited stickers'
-          : 'Free Plan · 4 stickers/day';
+          : `Free Plan · ${proState.quota?.limit || 4} stickers/day`;
       }
     }
 
@@ -500,12 +687,10 @@
   function wireUiHandlers() {
     document.getElementById('navSignInBtn')?.addEventListener('click', openAuthModal);
     document.getElementById('navUpgradeBtn')?.addEventListener('click', () => openUpgradeModal());
+    document.getElementById('navAccountBtn')?.addEventListener('click', openAccountModal);
     document.getElementById('navSignOutBtn')?.addEventListener('click', async () => {
-      if (proState.firebaseInitialized && window.firebase && window.firebase.auth) {
-        await window.firebase.auth().signOut();
-        try { window.TwitStickerNative?.signOutGoogle?.(); } catch (e) {}
-        showToast('Signed out.');
-      }
+      await signOut();
+      showToast('Signed out.');
     });
 
     // Mobile navbar & drawer handlers
@@ -531,25 +716,32 @@
     });
     document.getElementById('mobileSignOutBtn')?.addEventListener('click', async () => {
       closeMobileDrawer();
-      if (proState.firebaseInitialized && window.firebase && window.firebase.auth) {
-        await window.firebase.auth().signOut();
-        try { window.TwitStickerNative?.signOutGoogle?.(); } catch (e) {}
-        showToast('Signed out.');
-      }
+      await signOut();
+      showToast('Signed out.');
+    });
+    document.getElementById('mobileAccountBtn')?.addEventListener('click', () => {
+      closeMobileDrawer();
+      openAccountModal();
     });
     document.getElementById('mobileHistoryBtn')?.addEventListener('click', () => {
       closeMobileDrawer();
       document.getElementById('viewHistoryBtn')?.click();
-    });
-    document.getElementById('mobileAlphaBtn')?.addEventListener('click', () => {
-      closeMobileDrawer();
-      document.getElementById('openAlphaNavBtn')?.click();
     });
 
     document.getElementById('closeAuthModalBtn')?.addEventListener('click', () => closeModal('authModal'));
     document.getElementById('closeProModalBtn')?.addEventListener('click', () => closeModal('proUpgradeModal'));
     document.getElementById('authModalBackdrop')?.addEventListener('click', () => closeModal('authModal'));
     document.getElementById('proModalBackdrop')?.addEventListener('click', () => closeModal('proUpgradeModal'));
+    document.getElementById('closeAccountModalBtn')?.addEventListener('click', () => closeModal('accountModal'));
+    document.getElementById('accountModalBackdrop')?.addEventListener('click', () => closeModal('accountModal'));
+    document.getElementById('accountResendBtn')?.addEventListener('click', sendVerificationEmail);
+    document.getElementById('accountDeleteOpenBtn')?.addEventListener('click', () => toggleDeleteForm(true));
+    document.getElementById('accountDeleteCancelBtn')?.addEventListener('click', () => toggleDeleteForm(false));
+    document.getElementById('accountDeleteForm')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      deleteAccount();
+    });
+    document.addEventListener('visibilitychange', checkEmailConfirmed);
     document.getElementById('proWelcomeContinueBtn')?.addEventListener('click', closeWelcomeAnimation);
     document.getElementById('proWelcomeBackdrop')?.addEventListener('click', closeWelcomeAnimation);
 
@@ -557,16 +749,13 @@
     const tabSignIn = document.getElementById('authTabSignIn');
     const tabSignUp = document.getElementById('authTabSignUp');
     const authSubmitBtn = document.getElementById('authEmailSubmitBtn');
-    const authErrBox = document.getElementById('authModalError');
+    const authPasswordInput = document.getElementById('authPasswordInput');
+    const authForgotBtn = document.getElementById('authForgotBtn');
+    const LOGIN_UNAVAILABLE = 'Signing in is not available right now. Please try again later.';
 
     function setAuthError(msg) {
-      if (!authErrBox) return;
-      if (!msg) {
-        authErrBox.classList.add('hidden');
-        return;
-      }
-      authErrBox.textContent = msg;
-      authErrBox.classList.remove('hidden');
+      setBoxText('authModalNotice', '');
+      setBoxText('authModalError', msg);
     }
 
     function switchAuthTab(mode) {
@@ -583,6 +772,12 @@
           authSubmitBtn.textContent = 'Create Free Account';
         }
       }
+      const isSignUp = mode === 'signup';
+      if (authPasswordInput) {
+        authPasswordInput.placeholder = isSignUp ? `Password (at least ${MIN_NEW_PASSWORD_LENGTH} characters)` : 'Password';
+        authPasswordInput.autocomplete = isSignUp ? 'new-password' : 'current-password';
+      }
+      authForgotBtn?.classList.toggle('hidden', isSignUp);
     }
 
     tabSignIn?.addEventListener('click', () => switchAuthTab('signin'));
@@ -590,14 +785,12 @@
 
     document.getElementById('authGoogleBtn')?.addEventListener('click', async () => {
       setAuthError('');
-      if (!proState.firebaseInitialized) {
-        return setAuthError('Firebase Auth is not configured yet. Add FIREBASE_WEB_* env vars on the server.');
-      }
-      const isNativeAndroid = Boolean(window.TwitStickerNative) || /TwitStickerApp/i.test(navigator.userAgent || '');
+      if (!proState.firebaseInitialized) return setAuthError(LOGIN_UNAVAILABLE);
       // Inside the native Android app: ALWAYS use the native 1-tap Google Account Picker (never WebView popup!)
-      if (isNativeAndroid) {
+      if (isNativeAndroid()) {
         if (window.TwitStickerNative && typeof window.TwitStickerNative.signInWithGoogle === 'function') {
           try {
+            proState.nativeGoogleAction = null;
             window.TwitStickerNative.signInWithGoogle();
             return;
           } catch (nativeErr) {
@@ -613,33 +806,57 @@
         closeModal('authModal');
         showToast('Signed in with Google!');
       } catch (err) {
-        setAuthError(err.message || 'Google sign-in failed.');
+        setAuthError(describeAuthError(err, 'Google sign-in failed. Please try again.'));
       }
     });
 
     document.getElementById('authEmailForm')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       setAuthError('');
-      if (!proState.firebaseInitialized) {
-        return setAuthError('Firebase Auth is not configured yet. Add FIREBASE_WEB_* env vars on the server.');
-      }
+      if (!proState.firebaseInitialized) return setAuthError(LOGIN_UNAVAILABLE);
       const email = (document.getElementById('authEmailInput')?.value || '').trim();
-      const password = document.getElementById('authPasswordInput')?.value || '';
-      if (!email || password.length < 6) {
-        return setAuthError('Enter a valid email and a password of at least 6 characters.');
+      const password = authPasswordInput?.value || '';
+      if (!email || !password) return setAuthError('Enter your email and password.');
+      // Only for new passwords: older accounts may have shorter ones and must still be able to sign in
+      if (authMode === 'signup' && password.length < MIN_NEW_PASSWORD_LENGTH) {
+        return setAuthError(`Choose a password with at least ${MIN_NEW_PASSWORD_LENGTH} characters.`);
       }
+      if (authSubmitBtn) authSubmitBtn.disabled = true;
       try {
         if (authMode === 'signup') {
-          await window.firebase.auth().createUserWithEmailAndPassword(email, password);
-          showToast('Account created & signed in!');
+          const { user } = await auth().createUserWithEmailAndPassword(email, password);
+          proState.user = user;
+          await sendVerificationEmail();
         } else {
-          await window.firebase.auth().signInWithEmailAndPassword(email, password);
+          await auth().signInWithEmailAndPassword(email, password);
           showToast('Welcome back!');
         }
+        authPasswordInput.value = '';
         closeModal('authModal');
       } catch (err) {
-        setAuthError(err.message || 'Authentication failed.');
+        setAuthError(describeAuthError(err, 'Could not sign you in. Please try again.'));
+      } finally {
+        if (authSubmitBtn) authSubmitBtn.disabled = false;
       }
+    });
+
+    authForgotBtn?.addEventListener('click', async () => {
+      setAuthError('');
+      if (!proState.firebaseInitialized) return setAuthError(LOGIN_UNAVAILABLE);
+      const email = (document.getElementById('authEmailInput')?.value || '').trim();
+      if (!email) return setAuthError('Type your email address above first, then tap "Forgot your password?" again.');
+      authForgotBtn.disabled = true;
+      try {
+        await auth().sendPasswordResetEmail(email);
+      } catch (err) {
+        if (err.code !== 'auth/user-not-found') {
+          return setAuthError(describeAuthError(err, 'Could not send the reset email. Please try again.'));
+        }
+      } finally {
+        authForgotBtn.disabled = false;
+      }
+      // The same answer whether or not the address has an account, so this can't be used to look people up
+      setBoxText('authModalNotice', `If ${email} has an account with a password, a reset link is on its way. Check your spam folder too.`);
     });
 
     document.getElementById('proSignInFirstBtn')?.addEventListener('click', () => {
@@ -779,6 +996,11 @@
           if (user) {
             await handlePaystackReturnParams();
           }
+          // Links from the "delete account" page open the account screen directly
+          if (window.location.hash === '#account') {
+            window.history.replaceState({}, '', window.location.pathname);
+            openAccountModal();
+          }
         });
       } catch (err) {
         console.warn('[TwitPro] Firebase Web SDK init error:', err);
@@ -794,31 +1016,26 @@
   }
 
   async function onNativeGoogleIdToken(idToken) {
-    const authErrBox = document.getElementById('authModalError');
-    if (authErrBox) authErrBox.classList.add('hidden');
+    setBoxText('authModalError', '');
     if (!idToken || !proState.firebaseInitialized || !window.firebase) return;
+    const credential = window.firebase.auth.GoogleAuthProvider.credential(idToken);
+    const action = proState.nativeGoogleAction;
+    proState.nativeGoogleAction = null;
+    if (action) return action(credential);
     try {
-      const credential = window.firebase.auth.GoogleAuthProvider.credential(idToken);
-      await window.firebase.auth().signInWithCredential(credential);
+      await auth().signInWithCredential(credential);
       closeModal('authModal');
       showToast('Signed in with Google!');
     } catch (err) {
-      if (authErrBox) {
-        authErrBox.textContent = err.message || 'Could not complete Google Sign-In.';
-        authErrBox.classList.remove('hidden');
-      }
+      setBoxText('authModalError', describeAuthError(err, 'Could not complete Google sign-in. Please try again.'));
     }
   }
 
   function onNativeGoogleSignInError(message) {
-    const authErrBox = document.getElementById('authModalError');
+    const wasDeleting = Boolean(proState.nativeGoogleAction);
+    proState.nativeGoogleAction = null;
     if (!message) return; // User dismissed account picker
-    if (authErrBox) {
-      authErrBox.textContent = message;
-      authErrBox.classList.remove('hidden');
-    } else {
-      showToast(message, true);
-    }
+    setBoxText(wasDeleting ? 'accountDeleteError' : 'authModalError', message);
   }
 
   window.TwitPro = {
@@ -826,7 +1043,10 @@
     getUser: () => proState.user,
     getConfig: () => proState.config,
     getAuthHeaders,
+    showToast,
     openAuthModal,
+    openAccountModal,
+    openSignInOrVerify,
     openUpgradeModal,
     showWelcomeAnimation,
     onNativeGoogleIdToken,

@@ -11,3 +11,16 @@ test-*.webp
 test-*.mp4
 test-*.wastickers
 
+# Not needed on the server
+android
+twitsticker-release.apk
+
+# Secrets
+.env
+.env.*
+*firebase-adminsdk*.json
+firebase-service-account*.json
+google-services.json
+*.jks
+*.keystore
+

@@ -1,9 +1,9 @@
 const { spawn } = require('child_process');
 const https = require('https');
-const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { assertPublicUrl, safeGet } = require('./safeFetch');
 
 let cachedCookiesPath = null;
 function getYtDlpCookiesPath() {
@@ -95,10 +95,11 @@ setInterval(() => {
 /**
  * Executes yt-dlp to inspect and extract video/GIF information from 1000+ supported sites
  */
-function extractWithYtDlp(url, { timeoutMs = 45000, youtubeClientOverride = null } = {}) {
+async function extractWithYtDlp(url, { timeoutMs = 45000, youtubeClientOverride = null } = {}) {
+  await assertPublicUrl(url);
   return new Promise((resolve, reject) => {
     const python = process.platform === 'win32' ? 'python' : (process.env.PYTHON_BIN || 'python3');
-    const args = [...buildYtDlpBaseArgs(url, { youtubeClientOverride }), '--dump-json', url];
+    const args = [...buildYtDlpBaseArgs(url, { youtubeClientOverride }), '--dump-json', '--', url];
 
     let stdout = '';
     let stderr = '';
@@ -294,106 +295,39 @@ function extractWithVxTwitter(statusId) {
  * If Content-Type is image/* or video/*, aborts download immediately and returns direct media info.
  * If Content-Type is text/html, reads up to maxHtmlBytes of HTML for OpenGraph/meta extraction.
  */
-function probeUrlAndFetchHtml(initialUrl, maxRedirects = 6, maxHtmlBytes = 300 * 1024) {
-  return new Promise((resolve, reject) => {
-    let redirectCount = 0;
-
-    function step(urlStr) {
-      if (redirectCount >= maxRedirects) {
-        return resolve({ finalUrl: urlStr, contentType: '', html: '' });
-      }
-
-      let parsed;
-      try {
-        parsed = new URL(urlStr);
-      } catch (e) {
-        return reject(new Error('Invalid URL format'));
-      }
-
-      const client = parsed.protocol === 'https:' ? https : http;
-      const headers = {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,image/gif,video/*,*/*;q=0.8',
-        'Accept-Language': 'en-US,en;q=0.9'
-      };
-
-      const req = client.get(urlStr, { headers }, res => {
-        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-          res.resume();
-          redirectCount++;
-          let nextUrl = res.headers.location;
-          if (!nextUrl.startsWith('http')) {
-            nextUrl = new URL(nextUrl, urlStr).toString();
-          }
-          return step(nextUrl);
-        }
-
-        const contentType = (res.headers['content-type'] || '').toLowerCase();
-
-        // Direct image / GIF / video stream detected via Content-Type!
-        if (contentType.startsWith('image/') || contentType.startsWith('video/') || contentType === 'application/octet-stream') {
-          res.destroy();
-          return resolve({
-            finalUrl: urlStr,
-            contentType,
-            statusCode: res.statusCode,
-            html: ''
-          });
-        }
-
-        // If HTML or JSON/text, read up to maxHtmlBytes
-        let chunks = [];
-        let totalBytes = 0;
-        let finished = false;
-
-        res.on('data', chunk => {
-          if (finished) return;
-          chunks.push(chunk);
-          totalBytes += chunk.length;
-          if (totalBytes >= maxHtmlBytes) {
-            finished = true;
-            res.destroy();
-            resolve({
-              finalUrl: urlStr,
-              contentType,
-              statusCode: res.statusCode,
-              html: Buffer.concat(chunks).toString('utf8')
-            });
-          }
-        });
-
-        res.on('end', () => {
-          if (finished) return;
-          finished = true;
-          resolve({
-            finalUrl: urlStr,
-            contentType,
-            statusCode: res.statusCode,
-            html: Buffer.concat(chunks).toString('utf8')
-          });
-        });
-
-        res.on('error', () => {
-          if (finished) return;
-          finished = true;
-          resolve({
-            finalUrl: urlStr,
-            contentType,
-            statusCode: res.statusCode,
-            html: Buffer.concat(chunks).toString('utf8')
-          });
-        });
-      });
-
-      req.on('error', err => reject(err));
-      req.setTimeout(8000, () => {
-        req.destroy();
-        reject(new Error('Request timed out while probing URL'));
-      });
+async function probeUrlAndFetchHtml(initialUrl, maxRedirects = 6, maxHtmlBytes = 300 * 1024) {
+  const { res, url: finalUrl } = await safeGet(initialUrl, {
+    maxRedirects,
+    timeoutMs: 8000,
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,image/gif,video/*,*/*;q=0.8',
+      'Accept-Language': 'en-US,en;q=0.9'
     }
-
-    step(initialUrl);
   });
+  const contentType = (res.headers['content-type'] || '').toLowerCase();
+  const result = { finalUrl, contentType, statusCode: res.statusCode, html: '' };
+
+  // Direct image / GIF / video stream detected via Content-Type!
+  if (contentType.startsWith('image/') || contentType.startsWith('video/') || contentType === 'application/octet-stream') {
+    res.destroy();
+    return result;
+  }
+
+  // If HTML or JSON/text, read up to maxHtmlBytes
+  const chunks = [];
+  let totalBytes = 0;
+  try {
+    for await (const chunk of res) {
+      chunks.push(chunk);
+      totalBytes += chunk.length;
+      if (totalBytes >= maxHtmlBytes) break; // leaving the loop closes the connection
+    }
+  } catch (e) {
+    // Use whatever arrived before the connection dropped
+  }
+  result.html = Buffer.concat(chunks).toString('utf8');
+  return result;
 }
 
 /**
@@ -682,6 +616,7 @@ async function resolveMedia(inputUrl) {
 
   // Local sample paths (e.g., /samples/sample-earth.gif)
   if (url.startsWith('/') && !url.startsWith('//')) {
+    if (!/^\/samples\/[\w-]+\.\w+$/.test(url)) throw new Error('Please enter a valid URL');
     const isGif = /\.(gif|webp|png|jpe?g)$/i.test(url);
     return {
       success: true,
@@ -719,6 +654,7 @@ async function resolveMedia(inputUrl) {
   } catch (e) {
     throw new Error('Please enter a valid URL');
   }
+  await assertPublicUrl(url);
 
   const host = parsedUrl.hostname.replace(/^(www\.|mobile\.)/, '').toLowerCase();
 
@@ -1230,6 +1166,7 @@ async function extractDownloadOptions(inputUrl) {
   } catch (e) {
     throw new Error('Please enter a valid URL');
   }
+  await assertPublicUrl(url);
 
   const normKey = normalizeCacheKey(url);
   const cached = downloadCache.get(normKey);
@@ -1376,7 +1313,9 @@ async function extractDownloadOptions(inputUrl) {
 /**
  * Downloads & optionally merges video+audio or extracts MP3 audio using yt-dlp + FFmpeg
  */
-function downloadWithYtDlp(sourceUrl, outputPath, { formatId, mode } = {}) {
+async function downloadWithYtDlp(sourceUrl, outputPath, { formatId, mode } = {}) {
+  await assertPublicUrl(sourceUrl);
+  if (formatId && !/^[\w.-]{1,80}$/.test(formatId)) throw new Error('Unknown download format');
   return new Promise((resolve, reject) => {
     const python = process.platform === 'win32' ? 'python' : (process.env.PYTHON_BIN || 'python3');
     const ffmpegPath = process.env.FFMPEG_PATH || require('ffmpeg-static');
@@ -1397,7 +1336,7 @@ function downloadWithYtDlp(sourceUrl, outputPath, { formatId, mode } = {}) {
       args.push('-f', 'bestvideo[ext=mp4][height<=1080]+bestaudio[ext=m4a]/best[ext=mp4]/best', '--merge-output-format', 'mp4');
     }
 
-    args.push('-o', outputPath, sourceUrl);
+    args.push('-o', outputPath, '--', sourceUrl);
 
     let stderr = '';
     let settled = false;

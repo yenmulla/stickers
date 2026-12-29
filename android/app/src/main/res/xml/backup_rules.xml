@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older: back up only the saved stickers, so the signed-in session never leaves the phone. -->
+<full-backup-content>
+    <include domain="file" path="sticker_packs/" />
+</full-backup-content>

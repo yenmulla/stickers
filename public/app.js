@@ -1,4 +1,4 @@
-// TwitSticker Client Application
+// GifSticker Client Application
 
 document.addEventListener('DOMContentLoaded', () => {
   // Lucide Icons initialization
@@ -46,6 +46,14 @@ document.addEventListener('DOMContentLoaded', () => {
   // Local Storage Key & Helpers (Declared upfront to prevent TDZ ReferenceError)
   const STORAGE_KEY = 'twit_stickers_history_v1';
 
+  function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function showToast(message, isError = false) {
+    if (window.TwitPro) window.TwitPro.showToast(message, isError);
+  }
+
   function getHistory() {
     try {
       return JSON.parse(localStorage.getItem(STORAGE_KEY)) || [];
@@ -54,9 +62,14 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  function saveHistory(list) {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+    updateHistoryBadge();
+  }
+
   function saveToHistory(item) {
     try {
-      const list = getHistory();
+      const list = getHistory().filter(entry => entry.id !== item.stickerId);
       const entry = {
         id: item.stickerId,
         url: item.url,
@@ -67,9 +80,7 @@ document.addEventListener('DOMContentLoaded', () => {
         timestamp: Date.now()
       };
       list.unshift(entry);
-      const trimmed = list.slice(0, 20);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
-      updateHistoryBadge();
+      saveHistory(list.slice(0, 30));
     } catch (e) {
       console.warn('Failed to save to history:', e);
     }
@@ -391,21 +402,6 @@ document.addEventListener('DOMContentLoaded', () => {
   const closeQrModal = document.getElementById('closeQrModal');
   const doneQrBtn = document.getElementById('doneQrBtn');
 
-  // Closed Alpha Modal & Banner
-  const alphaNoticeBanner = document.getElementById('alphaNoticeBanner');
-  const closeAlphaBannerBtn = document.getElementById('closeAlphaBannerBtn');
-  const openAlphaBannerCtaBtn = document.getElementById('openAlphaBannerCtaBtn');
-  const openAlphaModalBtn = document.getElementById('openAlphaModalBtn');
-  const openAlphaNavBtn = document.getElementById('openAlphaNavBtn');
-  const alphaTesterModal = document.getElementById('alphaTesterModal');
-  const closeAlphaModal = document.getElementById('closeAlphaModal');
-  const alphaSignupForm = document.getElementById('alphaSignupForm');
-  const alphaEmailInput = document.getElementById('alphaEmailInput');
-  const alphaSubmitBtn = document.getElementById('alphaSubmitBtn');
-  const alphaSubmitBtnText = document.getElementById('alphaSubmitBtnText');
-  const alphaFeedbackBox = document.getElementById('alphaFeedbackBox');
-  const alphaFeedbackTitle = document.getElementById('alphaFeedbackTitle');
-  const alphaFeedbackMsg = document.getElementById('alphaFeedbackMsg');
 
   // History Modal
   const viewHistoryBtn = document.getElementById('viewHistoryBtn');
@@ -621,10 +617,10 @@ document.addEventListener('DOMContentLoaded', () => {
             a.innerHTML = `
               <span class="flex items-center gap-2 min-w-0">
                 <i data-lucide="${iconName}" class="w-4 h-4 shrink-0"></i>
-                <span class="truncate">${fmt.label || 'Download'}</span>
+                <span class="truncate">${escapeHtml(fmt.label || 'Download')}</span>
                 ${sizeText ? `<span class="opacity-70 text-[10px] shrink-0">(${sizeText})</span>` : ''}
               </span>
-              <span class="${badgeClass}">${(fmt.ext || 'mp4').toUpperCase()}</span>
+              <span class="${badgeClass}">${escapeHtml((fmt.ext || 'mp4').toUpperCase())}</span>
             `;
 
             a.addEventListener('click', () => {
@@ -1115,7 +1111,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const targetFps = parseInt(btn.dataset.fps, 10);
       if (btn.dataset.proFeature === 'true' && !(window.TwitPro && window.TwitPro.isPro())) {
         if (window.TwitPro) {
-          window.TwitPro.openUpgradeModal(`${targetFps} FPS smooth playback & clips up to 6s require TwitSticker Pro.`);
+          window.TwitPro.openUpgradeModal(`${targetFps} FPS smooth playback & clips up to 6s require GifSticker Pro.`);
         }
         return;
       }
@@ -1135,7 +1131,7 @@ document.addEventListener('DOMContentLoaded', () => {
     btn.addEventListener('click', () => {
       if (btn.dataset.proFeature === 'true' && !(window.TwitPro && window.TwitPro.isPro())) {
         if (window.TwitPro) {
-          window.TwitPro.openUpgradeModal('Reverse & Boomerang loops are TwitSticker Pro creative effects.');
+          window.TwitPro.openUpgradeModal('Reverse & Boomerang loops are GifSticker Pro creative effects.');
         }
         return;
       }
@@ -1154,7 +1150,7 @@ document.addEventListener('DOMContentLoaded', () => {
     btn.addEventListener('click', () => {
       if (btn.dataset.proFeature === 'true' && !(window.TwitPro && window.TwitPro.isPro())) {
         if (window.TwitPro) {
-          window.TwitPro.openUpgradeModal('Sticker borders & shapes (Outline, Rounded, Circle) require TwitSticker Pro.');
+          window.TwitPro.openUpgradeModal('Sticker borders & shapes (Outline, Rounded, Circle) require GifSticker Pro.');
         }
         return;
       }
@@ -1173,7 +1169,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (proOverlayTextInput && proOverlayTextInput.parentElement) {
     proOverlayTextInput.parentElement.addEventListener('click', (e) => {
       if (e.target === proOverlayTextInput && proOverlayTextInput.disabled && window.TwitPro) {
-        window.TwitPro.openUpgradeModal('Meme text overlays require TwitSticker Pro.');
+        window.TwitPro.openUpgradeModal('Meme text overlays require GifSticker Pro.');
       }
     });
   }
@@ -1238,7 +1234,7 @@ document.addEventListener('DOMContentLoaded', () => {
       e.stopPropagation();
       if (!(window.TwitPro && window.TwitPro.isPro()) && sourceVideoDirect.muted) {
         if (window.TwitPro) {
-          window.TwitPro.openUpgradeModal('Stickers with sound require TwitSticker Pro.');
+          window.TwitPro.openUpgradeModal('Stickers with sound require GifSticker Pro.');
         }
         return;
       }
@@ -1254,7 +1250,7 @@ document.addEventListener('DOMContentLoaded', () => {
     btn.addEventListener('click', () => {
       if (btn.dataset.proFeature === 'true' && !(window.TwitPro && window.TwitPro.isPro())) {
         if (window.TwitPro) {
-          window.TwitPro.openUpgradeModal('Stickers with sound (WhatsApp audio stickers) require TwitSticker Pro.');
+          window.TwitPro.openUpgradeModal('Stickers with sound (WhatsApp audio stickers) require GifSticker Pro.');
         }
         return;
       }
@@ -1282,7 +1278,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!(window.TwitPro && window.TwitPro.isPro())) {
         e.target.value = '';
         if (window.TwitPro) {
-          window.TwitPro.openUpgradeModal('Custom audio for stickers requires TwitSticker Pro.');
+          window.TwitPro.openUpgradeModal('Custom audio for stickers requires GifSticker Pro.');
         }
         return;
       }
@@ -1640,6 +1636,9 @@ document.addEventListener('DOMContentLoaded', () => {
           ) {
             window.TwitPro.openUpgradeModal(data.error);
           }
+          if (data.code === 'NETWORK_LIMIT_REACHED' && window.TwitPro) {
+            window.TwitPro.openSignInOrVerify();
+          }
           throw new Error(data.error || 'Failed to convert media to WhatsApp sticker');
         }
 
@@ -1880,162 +1879,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (closeQrModal) closeQrModal.addEventListener('click', () => qrModal && qrModal.classList.add('hidden'));
   if (doneQrBtn) doneQrBtn.addEventListener('click', () => qrModal && qrModal.classList.add('hidden'));
 
-  // ================= CLOSED ALPHA MODAL & BANNER =================
-  function getFirestoreConfig() {
-    const fb = window.TwitPro && window.TwitPro.getConfig && window.TwitPro.getConfig()?.firebase;
-    return {
-      projectId: (fb && fb.projectId) || '',
-      apiKey: (fb && fb.apiKey) || ''
-    };
-  }
-
-  function openAlphaModal(trigger = 'click') {
-    if (alphaTesterModal) {
-      alphaTesterModal.classList.remove('hidden');
-      trackEvent('open_alpha_modal', { trigger });
-      try {
-        const prevEmail = localStorage.getItem('twit_alpha_submitted_email_v1');
-        if (prevEmail && alphaEmailInput && !alphaEmailInput.value) {
-          alphaEmailInput.value = prevEmail;
-        }
-      } catch (e) {}
-      if (window.lucide) window.lucide.createIcons();
-    }
-  }
-
-  function hideAlphaModal() {
-    if (alphaTesterModal) alphaTesterModal.classList.add('hidden');
-    try {
-      localStorage.setItem('twit_alpha_popup_seen_v1', 'true');
-    } catch (e) {}
-  }
-
-  if (openAlphaModalBtn) openAlphaModalBtn.addEventListener('click', () => openAlphaModal('button'));
-  if (openAlphaNavBtn) openAlphaNavBtn.addEventListener('click', () => openAlphaModal('nav'));
-  if (openAlphaBannerCtaBtn) openAlphaBannerCtaBtn.addEventListener('click', () => openAlphaModal('banner'));
-  if (closeAlphaModal) closeAlphaModal.addEventListener('click', hideAlphaModal);
-  if (alphaTesterModal) {
-    alphaTesterModal.addEventListener('click', (e) => {
-      if (e.target === alphaTesterModal) hideAlphaModal();
-    });
-  }
-
-  // Show popup automatically when users open the site for the first time
-  const isRunningInNativeApp = typeof window.TwitStickerNative !== 'undefined' || /TwitStickerApp/i.test(navigator.userAgent);
-  if (!isRunningInNativeApp) {
-    try {
-      const seenPopup = localStorage.getItem('twit_alpha_popup_seen_v1');
-      const submittedEmail = localStorage.getItem('twit_alpha_submitted_email_v1');
-      if (!seenPopup && !submittedEmail) {
-        setTimeout(() => {
-          openAlphaModal('first_visit_auto');
-          try {
-            localStorage.setItem('twit_alpha_popup_seen_v1', 'true');
-          } catch (e) {}
-        }, 650);
-      }
-    } catch (e) {}
-  }
-
-  async function saveAlphaEmailToFirestoreClient(email) {
-    const docId = email.replace(/[^a-z0-9@._-]/gi, '_').slice(0, 120);
-    const { projectId: FIRESTORE_PROJECT_ID, apiKey: FIRESTORE_API_KEY } = getFirestoreConfig();
-    if (!FIRESTORE_PROJECT_ID || !FIRESTORE_API_KEY) return false;
-    const firestoreUrl = `https://firestore.googleapis.com/v1/projects/${FIRESTORE_PROJECT_ID}/databases/(default)/documents/alpha_testers/${encodeURIComponent(docId)}?key=${FIRESTORE_API_KEY}`;
-    const res = await fetch(firestoreUrl, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fields: {
-          email: { stringValue: email },
-          status: { stringValue: 'pending' },
-          source: { stringValue: window.location.hostname || 'website_popup' },
-          userAgent: { stringValue: (navigator.userAgent || '').slice(0, 200) },
-          createdAt: { timestampValue: new Date().toISOString() }
-        }
-      })
-    });
-    return res.ok;
-  }
-
-  if (alphaSignupForm) {
-    alphaSignupForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      if (!alphaEmailInput) return;
-
-      const email = alphaEmailInput.value.trim().toLowerCase();
-      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-      if (!email || !emailRegex.test(email)) {
-        showToast('Please enter a valid Google Play Store email address.', 'error');
-        alphaEmailInput.focus();
-        return;
-      }
-
-      if (alphaSubmitBtn) alphaSubmitBtn.disabled = true;
-      if (alphaSubmitBtnText) alphaSubmitBtnText.textContent = 'Submitting to Play Store Alpha List...';
-
-      let savedBackend = false;
-      let savedClientFirestore = false;
-
-      // 1. Try direct Firestore write from client
-      try {
-        savedClientFirestore = await saveAlphaEmailToFirestoreClient(email);
-      } catch (err) {}
-
-      // 2. Also submit to backend endpoint (/api/alpha-signup) which writes to Firestore & local backup
-      try {
-        const res = await fetch('/api/alpha-signup', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            email,
-            source: window.location.hostname || 'website_popup',
-            clientFirestoreSaved: savedClientFirestore
-          })
-        });
-        if (res.ok) savedBackend = true;
-      } catch (err) {}
-
-      try {
-        localStorage.setItem('twit_alpha_submitted_email_v1', email);
-        localStorage.setItem('twit_alpha_popup_seen_v1', 'true');
-      } catch (err) {}
-
-      trackEvent('alpha_email_submitted', {
-        firestore: savedClientFirestore,
-        backend: savedBackend
-      });
-
-      if (alphaFeedbackBox) {
-        alphaFeedbackBox.className = 'rounded-xl p-3.5 text-xs border border-emerald-500/40 bg-emerald-500/10 text-emerald-200 block';
-      }
-      if (alphaFeedbackTitle) {
-        alphaFeedbackTitle.textContent = '✓ Play Store Email Registered!';
-      }
-      if (alphaFeedbackMsg) {
-        alphaFeedbackMsg.innerHTML = `We received <strong class="text-white">${email}</strong>. Once approved on Google Play Console, you will receive an official email from <strong class="text-amber-300 font-mono">updates@gifsticker.site</strong>. Please <strong>only trust emails from updates@gifsticker.site</strong>.`;
-      }
-
-      if (alphaSubmitBtnText) alphaSubmitBtnText.textContent = 'Email Submitted for Alpha Approval ✓';
-      showToast('Play Store email submitted! Watch for updates@gifsticker.site', 'success');
-    });
-  }
-
-  if (closeAlphaBannerBtn) {
-    closeAlphaBannerBtn.addEventListener('click', () => {
-      if (alphaNoticeBanner) alphaNoticeBanner.classList.add('hidden');
-      try {
-        localStorage.setItem('twit_alpha_banner_dismissed', 'true');
-      } catch (e) {}
-    });
-  }
-
-  try {
-    if (localStorage.getItem('twit_alpha_banner_dismissed') === 'true') {
-      if (alphaNoticeBanner) alphaNoticeBanner.classList.add('hidden');
-    }
-  } catch (e) {}
-
+  // ================= SHARE TO WHATSAPP =================
   const shareWaBtn = document.getElementById('shareWaBtn');
   if (shareWaBtn) {
     shareWaBtn.addEventListener('click', async () => {
@@ -2143,31 +1987,29 @@ document.addEventListener('DOMContentLoaded', () => {
     sharedStickerId = searchParams.get('sticker') || searchParams.get('s');
   }
 
+  function showExpiredSticker() {
+    showError('This sticker link has expired', 'Shared stickers are removed when nobody has used them for a while. Ask your friend to share it again, or make your own below.');
+  }
+
   if (sharedStickerId) {
     loadSharedSticker(sharedStickerId);
+  } else if (searchParams.has('notfound')) {
+    showExpiredSticker();
+    window.history.replaceState({}, '', window.location.pathname);
   }
 
   async function loadSharedSticker(id) {
     try {
-      const res = await fetch(`/api/stickers/${id}/info`);
-      if (!res.ok) throw new Error('Sticker not found');
+      const res = await fetch(`/api/stickers/${encodeURIComponent(id)}/info`);
+      if (res.status === 404) return showExpiredSticker();
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       state.lastResult = data;
       displayResult(data);
       if (sharedStickerNotice) sharedStickerNotice.classList.remove('hidden');
     } catch (e) {
-      console.warn('Could not load shared sticker from server, trying fallback:', e);
-      const fallbackData = {
-        stickerId: id,
-        url: `/stickers/${id}.webp`,
-        downloadUrl: `/api/stickers/${id}/download`,
-        packUrl: `/api/stickers/${id}/pack`,
-        sizeKb: '120.0',
-        metadata: { packName: 'Twitter Sticker', author: 'TwitSticker' }
-      };
-      state.lastResult = fallbackData;
-      displayResult(fallbackData);
-      if (sharedStickerNotice) sharedStickerNotice.classList.remove('hidden');
+      console.warn('Could not load shared sticker:', e);
+      showError('Could not load this sticker', 'Please check your connection and reload the page.');
     }
   }
 
@@ -2206,18 +2048,39 @@ document.addEventListener('DOMContentLoaded', () => {
       row.innerHTML = `
         <div class="flex items-center gap-3">
           <div class="w-12 h-12 rounded-lg bg-slate-900 border border-slate-700 checkerboard-bg p-1 flex items-center justify-center shrink-0">
-            <img src="${item.url}" class="w-full h-full object-contain">
+            <img src="${escapeHtml(item.url)}" alt="" class="w-full h-full object-contain">
           </div>
           <div>
-            <h4 class="text-xs font-semibold text-white truncate max-w-[200px]">${item.packName}</h4>
-            <span class="text-[10px] text-emerald-400 font-mono">${item.sizeKb} KB • 512x512 WebP</span>
+            <h4 class="text-xs font-semibold text-white truncate max-w-[200px]">${escapeHtml(item.packName)}</h4>
+            <span class="sticker-status text-[10px] text-emerald-400 font-mono">${escapeHtml(item.sizeKb)} KB • 512x512 WebP</span>
           </div>
         </div>
-        <a href="${item.downloadUrl}" download class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-[#25D366] hover:text-slate-950 text-slate-200 text-xs font-medium transition flex items-center gap-1.5">
+        <a href="${escapeHtml(item.downloadUrl)}" download class="sticker-save ml-auto px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-[#25D366] hover:text-slate-950 text-slate-200 text-xs font-medium transition flex items-center gap-1.5">
           <i data-lucide="download" class="w-3.5 h-3.5"></i>
           <span>Save</span>
         </a>
       `;
+      // Older stickers are removed from the server: say so instead of offering a download that fails
+      row.querySelector('img').addEventListener('error', (e) => {
+        e.target.remove();
+        row.querySelector('.sticker-save').remove();
+        const status = row.querySelector('.sticker-status');
+        status.textContent = 'Expired. Make it again to save it.';
+        status.classList.replace('text-emerald-400', 'text-slate-500');
+      });
+      // In the Android app, stickers collect in the WhatsApp pack, so they also need a way out of it
+      if (window.TwitStickerNative && window.TwitStickerNative.removeStickerFromPack) {
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'ml-2 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium';
+        removeBtn.textContent = 'Remove';
+        removeBtn.addEventListener('click', () => {
+          window.TwitStickerNative.removeStickerFromPack(item.id);
+          saveHistory(getHistory().filter(entry => entry.id !== item.id));
+          renderHistoryModal();
+        });
+        row.appendChild(removeBtn);
+      }
       historyList.appendChild(row);
     });
   }
@@ -2252,11 +2115,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Ensure zero top padding on body inside native app
     document.body.style.paddingTop = '0px';
-
-    // Remove alpha testing prompts inside the native app.
-    if (openAlphaNavBtn) openAlphaNavBtn.remove();
-    if (alphaNoticeBanner) alphaNoticeBanner.remove();
-    if (alphaTesterModal) alphaTesterModal.remove();
 
     // 2. In native app: completely remove all ad spaces from DOM
     document.querySelectorAll('.ad-slot-wrapper').forEach(el => el.remove());

@@ -1,4 +1,4 @@
-# TwitSticker 🐦 ➡️ 💬 ✨
+# GifSticker 🐦 ➡️ 💬 ✨
 ### Convert Twitter / X GIFs and Videos to Animated WhatsApp Stickers
 
 A modern, responsive web application that turns Twitter/X GIFs & videos into official, animated WhatsApp stickers adhering to WhatsApp's strict specifications:

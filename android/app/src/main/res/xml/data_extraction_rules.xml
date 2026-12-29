@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 and newer: back up only the saved stickers, so the signed-in session never leaves the phone. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="file" path="sticker_packs/" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="sticker_packs/" />
+    </device-transfer>
+</data-extraction-rules>

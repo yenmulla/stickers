@@ -71,8 +71,10 @@ import java.util.regex.Pattern;
 
 public class MainActivity extends AppCompatActivity {
     private static final String TAG = "MainActivity";
-    static final String SERVER_HOST = "stickers-joln.onrender.com";
+    static final String SERVER_HOST = "app.gifsticker.site";
     public static final String SERVER_URL = "https://" + SERVER_HOST;
+    /** Public website whose homepage opens in the app (App Link filter in AndroidManifest.xml). */
+    private static final String WEBSITE_HOST = "gifsticker.site";
     private static final String NATIVE_SHARED_MEDIA_PATH = "/__native_shared_media__";
 
     private GoogleSignInClient googleSignInClient;
@@ -86,6 +88,7 @@ public class MainActivity extends AppCompatActivity {
 
     private ValueCallback<Uri[]> fileUploadCallback;
     private String pendingSharedUrl = null;
+    private String pendingPageUrl = null;
     private Uri pendingSharedMediaUri = null;
     private String pendingSharedMediaName = null;
     private String pendingSharedMediaMime = null;
@@ -185,7 +188,7 @@ public class MainActivity extends AppCompatActivity {
                         GoogleSignInAccount account = task.getResult(ApiException.class);
                         String idToken = account != null ? account.getIdToken() : null;
                         if (idToken != null && !idToken.isEmpty()) {
-                            Log.d(TAG, "Native Google Sign-In succeeded for: " + account.getEmail());
+                            Log.d(TAG, "Native Google Sign-In succeeded");
                             notifyWebGoogleIdToken(idToken);
                         } else {
                             notifyWebGoogleSignInError("Could not retrieve Google ID token. Please try again.");
@@ -280,9 +283,7 @@ public class MainActivity extends AppCompatActivity {
 
             FirebaseMessaging.getInstance().getToken()
                     .addOnCompleteListener(task -> {
-                        if (task.isSuccessful() && task.getResult() != null) {
-                            Log.d(TAG, "FCM Registration Token: " + task.getResult());
-                        } else {
+                        if (!task.isSuccessful()) {
                             Log.w(TAG, "Fetching FCM registration token failed", task.getException());
                         }
                     });
@@ -343,6 +344,10 @@ public class MainActivity extends AppCompatActivity {
         } else if (Intent.ACTION_VIEW.equals(action)) {
             Uri data = intent.getData();
             if (data != null) {
+                if ("https".equalsIgnoreCase(data.getScheme()) && WEBSITE_HOST.equalsIgnoreCase(data.getHost())) {
+                    openWebsiteLink(data);
+                    return;
+                }
                 if ("twitsticker".equalsIgnoreCase(data.getScheme()) &&
                     ("add".equalsIgnoreCase(data.getHost()) || data.getQueryParameter("stickerId") != null || data.getQueryParameter("url") != null)) {
                     String stickerId = data.getQueryParameter("stickerId");
@@ -418,6 +423,25 @@ public class MainActivity extends AppCompatActivity {
         return text.trim();
     }
 
+    /** Opens a gifsticker.site link as a page in the app, rather than importing it as sticker media. */
+    private void openWebsiteLink(Uri link) {
+        String pageUrl = link.buildUpon().authority(SERVER_HOST).build().toString();
+        String currentUrl = webView.getUrl();
+        if (currentUrl == null) {
+            // The app is still starting: loadCurrentServer() opens this page.
+            pendingPageUrl = pageUrl;
+            return;
+        }
+        Uri current = Uri.parse(currentUrl);
+        String path = current.getPath();
+        boolean onHomepage = SERVER_HOST.equalsIgnoreCase(current.getHost())
+                && (TextUtils.isEmpty(path) || "/".equals(path));
+        // Already on the homepage: don't reload, so a sticker being edited isn't lost.
+        if (!onHomepage) {
+            webView.loadUrl(pageUrl);
+        }
+    }
+
     private void injectSharedUrlIfReady() {
         if (pendingSharedUrl != null && webView != null && isPageReady) {
             String quotedUrl = JSONObject.quote(pendingSharedUrl);
@@ -468,6 +492,11 @@ public class MainActivity extends AppCompatActivity {
             Intent intent;
             if ("intent".equalsIgnoreCase(uri.getScheme())) {
                 intent = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME);
+                // The link comes from a web page: only let it open screens meant for web links, never a chosen one
+                intent.addCategory(Intent.CATEGORY_BROWSABLE);
+                intent.setComponent(null);
+                intent.setSelector(null);
+                intent.setFlags(0);
             } else {
                 intent = new Intent(Intent.ACTION_VIEW, uri);
             }
@@ -724,7 +753,8 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void loadCurrentServer() {
-        webView.loadUrl(SERVER_URL);
+        webView.loadUrl(pendingPageUrl != null ? pendingPageUrl : SERVER_URL);
+        pendingPageUrl = null;
     }
 
     private void showConnectionErrorDialog() {

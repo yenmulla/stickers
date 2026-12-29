@@ -24,7 +24,7 @@ const SEO_PAGES = {
     howToName: 'How to Convert a Twitter or X Video to a WhatsApp Sticker',
     howToSteps: [
       { name: 'Copy the Twitter / X Link', text: 'Tap Share on any public Twitter or X post containing a video or GIF and copy the post URL.' },
-      { name: 'Paste into TwitSticker', text: 'Paste the tweet link into the converter above and click Load Media to fetch the video stream automatically.' },
+      { name: 'Paste into GifSticker', text: 'Paste the tweet link into the converter above and click Load Media to fetch the video stream automatically.' },
       { name: 'Trim & Frame Your Clip', text: 'Select the best 1–3.5 second reaction loop, pick transparent padding or square crop, and adjust speed or FPS.' },
       { name: 'Generate & Add to WhatsApp', text: 'Click Generate WhatsApp Sticker for a 512x512 animated WebP under 500 KB, then export to WhatsApp on Android, iPhone, or WhatsApp Web.' }
     ],
@@ -37,17 +37,17 @@ const SEO_PAGES = {
       {
         icon: 'shield-check',
         q: 'Do I need to log into my Twitter / X account?',
-        a: 'No login or Twitter API authorization is required. TwitSticker resolves public tweet videos and GIFs directly so you can make stickers privately with zero watermarks.'
+        a: 'No login or Twitter API authorization is required. GifSticker resolves public tweet videos and GIFs directly so you can make stickers privately with zero watermarks.'
       },
       {
         icon: 'smartphone',
         q: 'Does it work for both x.com and twitter.com links?',
-        a: 'Yes! TwitSticker supports x.com, twitter.com, mobile.twitter.com, fxtwitter, and vxtwitter URLs, as well as direct twimg video links.'
+        a: 'Yes! GifSticker supports x.com, twitter.com, mobile.twitter.com, fxtwitter, and vxtwitter URLs, as well as direct twimg video links.'
       },
       {
         icon: 'check-circle-2',
         q: 'Why is my Twitter video automatically compressed under 500 KB?',
-        a: 'WhatsApp strictly rejects animated stickers larger than 500 KB or not sized to 512x512 pixels. TwitSticker automatically optimizes resolution, frame rate, and WebP compression so every sticker imports cleanly.'
+        a: 'WhatsApp strictly rejects animated stickers larger than 500 KB or not sized to 512x512 pixels. GifSticker automatically optimizes resolution, frame rate, and WebP compression so every sticker imports cleanly.'
       }
     ]
   },
@@ -73,7 +73,7 @@ const SEO_PAGES = {
       {
         icon: 'sparkles',
         q: 'Can I paste GIPHY and Tenor links directly?',
-        a: 'Yes! Paste any GIPHY or Tenor page URL (or direct media.giphy.com / media.tenor.com link) and TwitSticker automatically extracts the highest-quality animated stream for conversion.'
+        a: 'Yes! Paste any GIPHY or Tenor page URL (or direct media.giphy.com / media.tenor.com link) and GifSticker automatically extracts the highest-quality animated stream for conversion.'
       },
       {
         icon: 'layers',
@@ -83,7 +83,7 @@ const SEO_PAGES = {
       {
         icon: 'zap',
         q: 'Why does WhatsApp require WebP instead of GIF for stickers?',
-        a: 'WhatsApp stickers use the animated WebP container with embedded EXIF sticker-pack metadata, whereas GIFs are sent as regular video/GIF attachments. TwitSticker converts GIFs to spec-compliant animated WebP with EXIF tags automatically.'
+        a: 'WhatsApp stickers use the animated WebP container with embedded EXIF sticker-pack metadata, whereas GIFs are sent as regular video/GIF attachments. GifSticker converts GIFs to spec-compliant animated WebP with EXIF tags automatically.'
       },
       {
         icon: 'smartphone',
@@ -114,7 +114,7 @@ const SEO_PAGES = {
       {
         icon: 'file-video',
         q: 'Which video formats are supported for WhatsApp stickers?',
-        a: 'TwitSticker supports MP4, WebM, QuickTime MOV (iPhone videos), animated GIF, and animated WebP files up to 50 MB.'
+        a: 'GifSticker supports MP4, WebM, QuickTime MOV (iPhone videos), animated GIF, and animated WebP files up to 50 MB.'
       },
       {
         icon: 'scissors',
@@ -143,19 +143,19 @@ const SEO_PAGES = {
     h1Html: 'Convert <span class="text-[#1DA1F2]">Reddit &amp; Imgur Clips</span> to <span class="text-[#25D366]">WhatsApp Stickers</span>',
     heroSubtitle: 'Paste any Reddit post, Imgur GIF/GIFV, Discord media URL, or Pinterest clip and turn it into a 512×512 animated WhatsApp sticker under 500 KB in seconds.',
     guideHeading: 'Turn <span class="text-[#1DA1F2]">Reddit, Imgur &amp; Discord Memes</span> into <span class="text-[#25D366]">WhatsApp Stickers</span>',
-    guideSubheading: 'No need to download videos first — paste the link directly and let TwitSticker handle extraction, trimming, and WebP compression.',
+    guideSubheading: 'No need to download videos first — paste the link directly and let GifSticker handle extraction, trimming, and WebP compression.',
     howToName: 'How to Convert a Reddit or Imgur Link to a WhatsApp Sticker',
     howToSteps: [
       { name: 'Copy the Reddit or Imgur URL', text: 'Copy the share link of any public Reddit video/GIF post, Imgur GIF/GIFV, or Discord media attachment.' },
-      { name: 'Load Media in TwitSticker', text: 'Paste the URL into the box above and tap Load Media to preview the clip instantly.' },
+      { name: 'Load Media in GifSticker', text: 'Paste the URL into the box above and tap Load Media to preview the clip instantly.' },
       { name: 'Trim & Optimize', text: 'Set your start point, loop duration, and fit mode (transparent padding or square crop).' },
       { name: 'Save & Send to WhatsApp', text: 'Click Generate WhatsApp Sticker to download your compliant 512x512 animated WebP under 500 KB.' }
     ],
     faqs: [
       {
         icon: 'link-2',
-        q: 'Does TwitSticker work with Reddit v.redd.it and share links?',
-        a: 'Yes! Paste standard reddit.com post URLs, redd.it short links, or direct v.redd.it / i.redd.it media links and TwitSticker resolves the video or GIF automatically.'
+        q: 'Does GifSticker work with Reddit v.redd.it and share links?',
+        a: 'Yes! Paste standard reddit.com post URLs, redd.it short links, or direct v.redd.it / i.redd.it media links and GifSticker resolves the video or GIF automatically.'
       },
       {
         icon: 'image',
@@ -170,7 +170,7 @@ const SEO_PAGES = {
       {
         icon: 'smartphone',
         q: 'Does it work on Android, iPhone, and Desktop?',
-        a: 'Yes, TwitSticker works in any modern browser on Android, iOS, Windows, and macOS, plus we offer an Android companion app for 1-tap WhatsApp pack installation.'
+        a: 'Yes, GifSticker works in any modern browser on Android, iOS, Windows, and macOS, plus we offer an Android companion app for 1-tap WhatsApp pack installation.'
       }
     ]
   },
@@ -201,11 +201,11 @@ const SEO_PAGES = {
       {
         icon: 'eye',
         q: 'Can I preview how my sticker looks in WhatsApp before exporting?',
-        a: 'Yes! TwitSticker includes a live WhatsApp Sticker Preview switcher so you can inspect your animated sticker on a transparent grid, Dark Mode WhatsApp chat, or Light Mode WhatsApp chat.'
+        a: 'Yes! GifSticker includes a live WhatsApp Sticker Preview switcher so you can inspect your animated sticker on a transparent grid, Dark Mode WhatsApp chat, or Light Mode WhatsApp chat.'
       },
       {
         icon: 'package',
-        q: 'Does TwitSticker export both .webp and .wastickers packs?',
+        q: 'Does GifSticker export both .webp and .wastickers packs?',
         a: 'Yes. Every conversion produces a raw 512x512 animated .webp file with WhatsApp EXIF metadata plus a .wastickers pack file for Sticker Maker apps.'
       },
       {
@@ -230,7 +230,7 @@ const SEO_PAGES = {
     howToSteps: [
       { name: 'Upload Your Oversized GIF, WebP, or Video', text: 'Switch to Upload File (or paste a link) to load the media that failed WhatsApp\'s 500 KB or 512x512 check.' },
       { name: 'Tune Duration & Frame Rate', text: 'Keep loops between 2.0 and 3.5 seconds at 10–14 FPS for maximum visual sharpness under 500 KB.' },
-      { name: 'Auto-Resize to 512×512', text: 'TwitSticker scales your media to exact 512x512 pixels with transparent margins or square crop.' },
+      { name: 'Auto-Resize to 512×512', text: 'GifSticker scales your media to exact 512x512 pixels with transparent margins or square crop.' },
       { name: 'Download Compliant WebP', text: 'Our multi-pass encoder automatically targets under 500 KB and injects required WhatsApp EXIF metadata.' }
     ],
     faqs: [
@@ -241,8 +241,8 @@ const SEO_PAGES = {
       },
       {
         icon: 'cpu',
-        q: 'How does TwitSticker guarantee stickers stay under 500 KB?',
-        a: 'TwitSticker uses adaptive multi-pass libwebp encoding that balances compression quality and frame timing until the final animated WebP — including EXIF metadata — fits safely under 500 KB.'
+        q: 'How does GifSticker guarantee stickers stay under 500 KB?',
+        a: 'GifSticker uses adaptive multi-pass libwebp encoding that balances compression quality and frame timing until the final animated WebP — including EXIF metadata — fits safely under 500 KB.'
       },
       {
         icon: 'sliders',
@@ -252,7 +252,7 @@ const SEO_PAGES = {
       {
         icon: 'tag',
         q: 'Does compression preserve WhatsApp EXIF sticker metadata?',
-        a: 'Yes. After compression, TwitSticker injects a valid WhatsApp EXIF chunk containing sticker pack ID, pack name, publisher, and emoji tags so WhatsApp recognizes it natively.'
+        a: 'Yes. After compression, GifSticker injects a valid WhatsApp EXIF chunk containing sticker pack ID, pack name, publisher, and emoji tags so WhatsApp recognizes it natively.'
       }
     ]
   },
@@ -278,12 +278,12 @@ const SEO_PAGES = {
       {
         icon: 'download',
         q: 'How do I download videos from Twitter / X in HD?',
-        a: 'Copy the tweet link, paste it into the Download Media tab above, and click Get Downloads. TwitSticker extracts every available bitrate (1080p, 720p, 480p) so you can save the highest-quality MP4 directly.'
+        a: 'Copy the tweet link, paste it into the Download Media tab above, and click Get Downloads. GifSticker extracts every available bitrate (1080p, 720p, 480p) so you can save the highest-quality MP4 directly.'
       },
       {
         icon: 'image',
         q: 'Can I download Twitter GIFs and multi-photo tweets?',
-        a: 'Yes! TwitSticker supports Twitter animated GIFs (saved as crisp MP4 or converted to WhatsApp stickers) as well as single and multi-photo posts.'
+        a: 'Yes! GifSticker supports Twitter animated GIFs (saved as crisp MP4 or converted to WhatsApp stickers) as well as single and multi-photo posts.'
       },
       {
         icon: 'music',
@@ -319,7 +319,7 @@ const SEO_PAGES = {
       {
         icon: 'download',
         q: 'Can I download TikTok videos on iPhone and Android?',
-        a: 'Yes! TwitSticker works directly in Safari on iPhone/iPad and Chrome on Android with no app required.'
+        a: 'Yes! GifSticker works directly in Safari on iPhone/iPad and Chrome on Android with no app required.'
       },
       {
         icon: 'music',
@@ -347,7 +347,7 @@ const SEO_PAGES = {
     howToName: 'How to Download Instagram Reels and Videos',
     howToSteps: [
       { name: 'Copy the Instagram Link', text: 'Tap the Share / three-dot icon on any public Instagram Reel or video and copy the link.' },
-      { name: 'Paste into TwitSticker', text: 'Paste the URL into the Download Media tab above and click Get Downloads.' },
+      { name: 'Paste into GifSticker', text: 'Paste the URL into the Download Media tab above and click Get Downloads.' },
       { name: 'Choose HD MP4 or MP3', text: 'Click the video quality or Audio Only MP3 button to download straight to your device.' }
     ],
     faqs: [
@@ -378,18 +378,18 @@ const SEO_PAGES = {
     h1Html: 'Free <span class="text-[#1DA1F2]">Reddit Video</span> <span class="text-[#25D366]">Downloader (With Sound)</span>',
     heroSubtitle: 'Paste any Reddit post link to download HD MP4 videos with audio automatically merged — or convert Reddit clips and GIFs into WhatsApp stickers.',
     guideHeading: 'Download <span class="text-[#1DA1F2]">Reddit Videos</span> with <span class="text-[#25D366]">Audio Merged</span>',
-    guideSubheading: 'Reddit splits video and audio into separate DASH streams — TwitSticker merges them automatically into one clean MP4.',
+    guideSubheading: 'Reddit splits video and audio into separate DASH streams — GifSticker merges them automatically into one clean MP4.',
     howToName: 'How to Download a Reddit Video with Sound',
     howToSteps: [
       { name: 'Copy the Reddit Post Link', text: 'Tap Share on any Reddit video or GIF post and copy the link.' },
       { name: 'Paste into Download Media', text: 'Paste the reddit.com or redd.it link above and click Get Downloads.' },
-      { name: 'Download MP4 with Audio', text: 'Pick your desired resolution (1080p, 720p, 480p) and TwitSticker merges video + audio into a playable MP4.' }
+      { name: 'Download MP4 with Audio', text: 'Pick your desired resolution (1080p, 720p, 480p) and GifSticker merges video + audio into a playable MP4.' }
     ],
     faqs: [
       {
         icon: 'volume-2',
         q: 'Why do downloaded Reddit videos usually have no sound?',
-        a: 'Reddit hosts video and audio in separate DASH streams. TwitSticker automatically merges both tracks using FFmpeg so your saved MP4 plays with full sound everywhere.'
+        a: 'Reddit hosts video and audio in separate DASH streams. GifSticker automatically merges both tracks using FFmpeg so your saved MP4 plays with full sound everywhere.'
       },
       {
         icon: 'sparkles',
@@ -420,7 +420,7 @@ const SEO_PAGES = {
       {
         icon: 'globe',
         q: 'Which social media platforms are supported?',
-        a: 'TwitSticker supports Twitter/X, TikTok, Instagram, Reddit, YouTube, Facebook, Pinterest, Threads, Bluesky, Vimeo, Twitch clips, Streamable, Imgur, GIPHY, Tenor, and direct .mp4/.gif links.'
+        a: 'GifSticker supports Twitter/X, TikTok, Instagram, Reddit, YouTube, Facebook, Pinterest, Threads, Bluesky, Vimeo, Twitch clips, Streamable, Imgur, GIPHY, Tenor, and direct .mp4/.gif links.'
       },
       {
         icon: 'music',
@@ -444,13 +444,13 @@ function buildPageJsonLd(page) {
       {
         '@type': 'BreadcrumbList',
         itemListElement: [
-          { '@type': 'ListItem', position: 1, name: 'TwitSticker Home', item: `${SITE_URL}/` },
+          { '@type': 'ListItem', position: 1, name: 'GifSticker Home', item: `${SITE_URL}/` },
           { '@type': 'ListItem', position: 2, name: page.shortLabel, item: pageUrl }
         ]
       },
       {
         '@type': 'WebApplication',
-        name: `TwitSticker — ${page.shortLabel}`,
+        name: `GifSticker — ${page.shortLabel}`,
         url: pageUrl,
         image: OG_IMAGE_URL,
         description: page.description,
@@ -459,11 +459,11 @@ function buildPageJsonLd(page) {
         browserRequirements: 'Requires JavaScript. Requires HTML5.',
         offers: [
           { '@type': 'Offer', name: 'Free Plan', price: '0', priceCurrency: 'USD' },
-          { '@type': 'Offer', name: 'TwitSticker Pro Monthly', price: '1.49', priceCurrency: 'USD' }
+          { '@type': 'Offer', name: 'GifSticker Pro Monthly', price: '1.49', priceCurrency: 'USD' }
         ],
         publisher: {
           '@type': 'Organization',
-          name: 'TwitSticker',
+          name: 'GifSticker',
           url: `${SITE_URL}/`,
           logo: `${SITE_URL}/logo.png`
         }
@@ -599,7 +599,7 @@ function renderSharedStickerPage(baseHtml, { title, desc, absoluteStickerUrl, sh
   let html = baseHtml;
   html = html.replace(/<title>[\s\S]*?<\/title>/, `<title>${safeTitle}</title>`);
   html = html.replace(/<meta name="description" content="[^"]*">/, `<meta name="description" content="${safeDesc}">`);
-  // Ephemeral 2-hour shared sticker pages should not be indexed by search engines
+  // Shared sticker pages expire, so they should not be indexed by search engines
   html = html.replace(/<meta name="robots" content="[^"]*">/, `<meta name="robots" content="noindex, follow">`);
   html = html.replace(/<link rel="canonical" href="[^"]*">/, `<link rel="canonical" href="${safeUrl}">`);
 

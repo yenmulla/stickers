@@ -133,6 +133,26 @@ function getPublicConfig() {
   };
 }
 
+/** The plan a Paystack charge paid for. Renewals carry no metadata of ours, only Paystack's own plan code. */
+function findPaidPlan(data) {
+  const plans = getPaystackPlans();
+  const planCode = data?.plan_object?.plan_code || data?.plan?.plan_code || (typeof data?.plan === 'string' ? data.plan : '');
+  return plans.find(p => p.id === getMetadata(data).planId)
+    || plans.find(p => p.planCode && p.planCode === planCode)
+    || plans[0];
+}
+
+/** Paystack returns metadata as an object or as a JSON string, depending on the call. */
+function getMetadata(data) {
+  const meta = data?.metadata;
+  if (typeof meta !== 'string') return meta || {};
+  try {
+    return JSON.parse(meta) || {};
+  } catch (e) {
+    return {};
+  }
+}
+
 /**
  * Helper to call Paystack REST API (https://api.paystack.co)
  */
@@ -169,7 +189,9 @@ function paystackRequest(method, apiPath, bodyObj = null) {
           if (res.statusCode >= 200 && res.statusCode < 300 && parsed.status !== false) {
             resolve(parsed);
           } else {
-            reject(new Error(parsed.message || `Paystack API error (${res.statusCode})`));
+            const err = new Error(parsed.message || `Paystack API error (${res.statusCode})`);
+            err.statusCode = res.statusCode;
+            reject(err);
           }
         } catch (e) {
           reject(new Error(`Invalid response from Paystack (${res.statusCode})`));
@@ -195,6 +217,25 @@ function isClaimsProActive(claims) {
   return true;
 }
 
+// A login token stays valid for up to an hour, so also look at the account itself: that is how signed-out,
+// disabled or deleted accounts lose access. Cached briefly to avoid asking Google on every request.
+const ACCOUNT_CACHE_MS = 60 * 1000;
+const accountCache = new Map(); // uid -> { at, record }
+
+async function getAccount(uid) {
+  const cached = accountCache.get(uid);
+  if (cached && Date.now() - cached.at < ACCOUNT_CACHE_MS) return cached.record;
+  const record = await firebaseAuth.getUser(uid);
+  accountCache.set(uid, { at: Date.now(), record });
+  return record;
+}
+
+setInterval(() => {
+  for (const [uid, entry] of accountCache) {
+    if (Date.now() - entry.at > ACCOUNT_CACHE_MS) accountCache.delete(uid);
+  }
+}, 5 * 60 * 1000).unref();
+
 /**
  * Middleware: verifies Firebase ID token if present, attaches req.user.
  */
@@ -208,23 +249,35 @@ async function optionalAuth(req, res, next) {
   const idToken = authHeader.slice(7).trim();
   if (!idToken) return next();
 
+  let decoded;
   try {
-    const decoded = await firebaseAuth.verifyIdToken(idToken);
-    const activePro = isClaimsProActive(decoded);
-    req.user = {
-      uid: decoded.uid,
-      email: decoded.email || null,
-      name: decoded.name || null,
-      picture: decoded.picture || null,
-      isPro: activePro,
-      plan: activePro ? (decoded.plan || 'pro') : 'free',
-      proExpiresAt: decoded.proExpiresAt || null,
-      paystackCustomerCode: decoded.paystackCustomerCode || null,
-      paystackSubscriptionCode: decoded.paystackSubscriptionCode || null
-    };
+    decoded = await firebaseAuth.verifyIdToken(idToken);
   } catch (err) {
-    req.user = null;
+    return next();
   }
+
+  let account = null;
+  try {
+    account = await getAccount(decoded.uid);
+  } catch (err) {
+    if (err.code === 'auth/user-not-found') return next();
+    // Google is unreachable: the signed token is still good evidence, so don't lock everyone out
+    console.warn('[Auth] Could not check account status:', err.message);
+  }
+  if (account) {
+    const signedOutAt = account.tokensValidAfterTime ? Date.parse(account.tokensValidAfterTime) : 0;
+    if (account.disabled || decoded.auth_time * 1000 < signedOutAt) return next();
+  }
+
+  const claims = account ? (account.customClaims || {}) : decoded;
+  const activePro = isClaimsProActive(claims);
+  req.user = {
+    uid: decoded.uid,
+    email: decoded.email || null,
+    emailVerified: Boolean(decoded.email_verified || (account && account.emailVerified)),
+    signedInAt: decoded.auth_time * 1000,
+    isPro: activePro
+  };
   next();
 }
 
@@ -247,47 +300,86 @@ function requireAuth(req, res, next) {
   next();
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_REMEMBERED_PAYMENTS = 12;
+
+// Claims are read, changed and written back, so handle one change per account at a time. Paystack's webhook and
+// the visitor's return to the site often arrive together.
+const accountQueues = new Map();
+function withAccountLock(uid, task) {
+  const previous = accountQueues.get(uid) || Promise.resolve();
+  const run = previous.catch(() => {}).then(task);
+  const tail = run.catch(() => {}).then(() => {
+    if (accountQueues.get(uid) === tail) accountQueues.delete(uid);
+  });
+  accountQueues.set(uid, tail);
+  return run;
+}
+
+async function saveClaims(uid, claims) {
+  await firebaseAuth.setCustomUserClaims(uid, claims);
+  accountCache.delete(uid);
+  return claims;
+}
+
+function paymentKey(reference) {
+  return crypto.createHash('sha256').update(String(reference)).digest('base64url').slice(0, 10);
+}
+
 /**
- * Sets or revokes Pro custom claims on a Firebase Auth user.
+ * Adds one payment's Pro time to an account, exactly once however often it is reported.
+ *
+ * Used payments are remembered in the account's claims (which only this server can write). Claims are small, so only
+ * the latest are listed; anything paid at or before `paystackSettledAt` is already counted too. Time runs from the
+ * payment date, so an old payment can never restart an expired plan.
  */
-async function setUserProStatus(uid, {
-  pro,
-  plan = 'pro',
-  durationDays = 31,
-  paystackCustomerCode = null,
-  paystackSubscriptionCode = null,
-  paystackReference = null
-}) {
-  if (!firebaseReady || !firebaseAuth) {
-    throw new Error('Firebase Admin is not configured');
-  }
+function applyPayment(uid, { reference, paidAt, plan, customerCode }) {
+  return withAccountLock(uid, async () => {
+    const existing = (await firebaseAuth.getUser(uid)).customClaims || {};
+    const isLegacy = !Array.isArray(existing.paystackPaid);
+    let paid = isLegacy ? [] : existing.paystackPaid;
+    // Accounts from before this list existed: everything paid up to their last update was already credited
+    let settledAt = Number(isLegacy ? existing.proUpdatedAt : existing.paystackSettledAt) || 0;
 
-  const userRecord = await firebaseAuth.getUser(uid);
-  const existingClaims = userRecord.customClaims || {};
+    const key = paymentKey(reference);
+    const alreadyCounted = existing.paystackReference === reference || paid.some(([k]) => k === key) || paidAt <= settledAt;
+    if (alreadyCounted) return existing;
 
-  const nextClaims = {
-    ...existingClaims,
-    pro: Boolean(pro),
-    plan: pro ? plan : 'free',
-    proUpdatedAt: Date.now()
-  };
+    paid = [...paid, [key, paidAt]].sort((a, b) => a[1] - b[1]);
+    while (paid.length > MAX_REMEMBERED_PAYMENTS) settledAt = Math.max(settledAt, paid.shift()[1]);
 
-  if (pro) {
-    const now = Date.now();
-    const baseTime = existingClaims.proExpiresAt && existingClaims.proExpiresAt > now
-      ? existingClaims.proExpiresAt
-      : now;
-    nextClaims.proExpiresAt = baseTime + durationDays * 24 * 60 * 60 * 1000;
-  } else {
-    nextClaims.proExpiresAt = null;
-  }
+    const paidUntil = Number(existing.pro && existing.proExpiresAt) || 0;
+    const claims = {
+      ...existing,
+      pro: true,
+      plan: `pro_${plan.id}`,
+      proExpiresAt: Math.max(paidUntil, paidAt) + plan.durationDays * DAY_MS,
+      proUpdatedAt: Date.now(),
+      paystackReference: String(reference),
+      paystackPaid: paid,
+      paystackSettledAt: settledAt
+    };
+    if (customerCode) claims.paystackCustomerCode = String(customerCode);
+    return saveClaims(uid, claims);
+  });
+}
 
-  if (paystackCustomerCode) nextClaims.paystackCustomerCode = String(paystackCustomerCode);
-  if (paystackSubscriptionCode) nextClaims.paystackSubscriptionCode = String(paystackSubscriptionCode);
-  if (paystackReference) nextClaims.paystackReference = String(paystackReference);
+/** Remembers (or forgets) the recurring subscription, without changing how long Pro lasts. */
+function setSubscriptionCode(uid, { subscriptionCode, customerCode, onlyIf }) {
+  return withAccountLock(uid, async () => {
+    const existing = (await firebaseAuth.getUser(uid)).customClaims || {};
+    if (onlyIf && existing.paystackSubscriptionCode !== onlyIf) return existing;
+    const claims = { ...existing };
+    if (subscriptionCode) claims.paystackSubscriptionCode = String(subscriptionCode);
+    else delete claims.paystackSubscriptionCode;
+    if (customerCode) claims.paystackCustomerCode = String(customerCode);
+    return saveClaims(uid, claims);
+  });
+}
 
-  await firebaseAuth.setCustomUserClaims(uid, nextClaims);
-  return nextClaims;
+function getPaidAt(data) {
+  const time = Date.parse(data?.paid_at || data?.paidAt || data?.transaction_date || data?.created_at || data?.createdAt || '');
+  return Number.isFinite(time) ? Math.min(time, Date.now()) : Date.now();
 }
 
 function getAppOrigin(req) {
@@ -312,6 +404,7 @@ async function handleGetMe(req, res) {
       email: userRecord.email || null,
       displayName: userRecord.displayName || null,
       photoURL: userRecord.photoURL || null,
+      emailVerified: Boolean(userRecord.emailVerified),
       isPro: activePro,
       plan: activePro ? (claims.plan || 'pro') : 'free',
       proExpiresAt: activePro ? (claims.proExpiresAt || null) : null,
@@ -356,7 +449,7 @@ async function handlePaystackInitialize(req, res) {
         uid: req.user.uid,
         planId: plan.id,
         custom_fields: [
-          { display_name: 'Plan', variable_name: 'plan', value: `TwitSticker Pro (${plan.label})` }
+          { display_name: 'Plan', variable_name: 'plan', value: `GifSticker Pro (${plan.label})` }
         ]
       }
     };
@@ -397,35 +490,23 @@ async function handlePaystackVerify(req, res) {
       return res.status(400).json({ error: `Payment status is "${tx.status || 'incomplete'}".` });
     }
 
-    const meta = tx.metadata || {};
-    if (meta.uid && meta.uid !== req.user.uid) {
+    // Checkout always records who is paying, so a payment without a matching account is not this visitor's
+    if (String(getMetadata(tx).uid || '') !== req.user.uid) {
       return res.status(403).json({ error: 'This payment belongs to a different account.' });
     }
 
-    const planId = meta.planId || 'monthly';
-    const planObj = getPaystackPlans().find(p => p.id === planId) || getPaystackPlans()[0];
-
-    // Prevent double-extending if user refreshes with the same reference
-    const userRecord = await firebaseAuth.getUser(req.user.uid);
-    const existingClaims = userRecord.customClaims || {};
-    if (existingClaims.paystackReference === reference && isClaimsProActive(existingClaims)) {
-      return res.json({
-        success: true,
-        isPro: true,
-        plan: existingClaims.plan,
-        proExpiresAt: existingClaims.proExpiresAt
-      });
+    const plan = findPaidPlan(tx);
+    const claims = await applyPayment(req.user.uid, {
+      reference: tx.reference || reference,
+      paidAt: getPaidAt(tx),
+      plan,
+      customerCode: tx.customer?.customer_code
+    });
+    if (!isClaimsProActive(claims)) {
+      return res.status(400).json({ error: 'This payment was already used and its Pro time has ended.' });
     }
 
-    const claims = await setUserProStatus(req.user.uid, {
-      pro: true,
-      plan: `pro_${planObj.id}`,
-      durationDays: planObj.durationDays,
-      paystackCustomerCode: tx.customer?.customer_code || null,
-      paystackReference: reference
-    });
-
-    console.log(`[Paystack] Verified ref ${reference} -> Pro (${planObj.id}) active for ${req.user.uid}`);
+    console.log(`[Paystack] Verified ref ${reference} -> Pro (${plan.id}) for ${req.user.uid}`);
     res.json({
       success: true,
       isPro: true,
@@ -459,16 +540,25 @@ async function handlePaystackManageLink(req, res) {
 }
 
 async function resolveUidFromPaystackData(data) {
-  const uid = data?.metadata?.uid;
+  const uid = getMetadata(data).uid;
   if (uid) return String(uid);
   const email = data?.customer?.email;
-  if (email) {
-    try {
-      const u = await firebaseAuth.getUserByEmail(email);
-      return u.uid;
-    } catch (e) {}
+  if (!email) return null;
+  let user;
+  try {
+    user = await firebaseAuth.getUserByEmail(email);
+  } catch (e) {
+    if (e.code === 'auth/user-not-found') return null;
+    throw e;
   }
-  return null;
+  // Anyone can type any address when signing up, so an email alone doesn't prove it is the paying customer
+  const customerCode = user.customClaims && user.customClaims.paystackCustomerCode;
+  const isSameCustomer = customerCode ? customerCode === data.customer.customer_code : user.emailVerified;
+  if (!isSameCustomer) {
+    console.warn(`[Paystack Webhook] Ignored event: customer does not match account ${user.uid}`);
+    return null;
+  }
+  return user.uid;
 }
 
 /**
@@ -484,13 +574,17 @@ async function handlePaystackWebhook(req, res) {
   const signature = req.headers['x-paystack-signature'];
   const expectedSig = crypto.createHmac('sha512', secretKey).update(rawBody).digest('hex');
 
-  if (!signature || signature !== expectedSig) {
+  const isSigned = typeof signature === 'string'
+    && signature.length === expectedSig.length
+    && crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expectedSig));
+  if (!isSigned) {
     console.warn('[Paystack Webhook] Invalid x-paystack-signature');
     return res.status(401).send('Invalid signature');
   }
 
   if (!firebaseReady || !firebaseAuth) {
-    return res.status(200).json({ received: true, skipped: 'firebase_unconfigured' });
+    // Not a 200: Paystack then keeps retrying, so the payment isn't lost
+    return res.status(503).json({ error: 'Accounts are temporarily unavailable' });
   }
 
   let event;
@@ -505,30 +599,19 @@ async function handlePaystackWebhook(req, res) {
     const uid = await resolveUidFromPaystackData(data);
 
     if (uid) {
-      if (event.event === 'charge.success') {
-        const planId = data?.metadata?.planId || 'monthly';
-        const planObj = getPaystackPlans().find(p => p.id === planId) || getPaystackPlans()[0];
-        await setUserProStatus(uid, {
-          pro: true,
-          plan: `pro_${planObj.id}`,
-          durationDays: planObj.durationDays,
-          paystackCustomerCode: data.customer?.customer_code || null,
-          paystackReference: data.reference || null
-        });
-        console.log(`[Paystack Webhook] charge.success -> Pro granted to ${uid}`);
-      } else if (event.event === 'subscription.create') {
-        const subCode = data.subscription_code || null;
-        await setUserProStatus(uid, {
-          pro: true,
-          plan: 'pro_subscription',
-          durationDays: 31,
-          paystackCustomerCode: data.customer?.customer_code || null,
-          paystackSubscriptionCode: subCode
-        });
-        console.log(`[Paystack Webhook] subscription.create -> saved ${subCode} for ${uid}`);
-      } else if (event.event === 'subscription.disable' || event.event === 'invoice.payment_failed') {
-        await setUserProStatus(uid, { pro: false, plan: 'free' });
-        console.log(`[Paystack Webhook] ${event.event} -> Pro revoked for ${uid}`);
+      const customerCode = data.customer?.customer_code || null;
+      if (event.event === 'charge.success' && data.reference) {
+        const plan = findPaidPlan(data);
+        await applyPayment(uid, { reference: data.reference, paidAt: getPaidAt(data), plan, customerCode });
+        console.log(`[Paystack Webhook] charge.success -> Pro (${plan.id}) for ${uid}`);
+      } else if (event.event === 'subscription.create' && data.subscription_code) {
+        // The matching charge.success adds the paid time
+        await setSubscriptionCode(uid, { subscriptionCode: data.subscription_code, customerCode });
+        console.log(`[Paystack Webhook] subscription.create -> saved for ${uid}`);
+      } else if (event.event === 'subscription.disable') {
+        // Time already paid for is kept: Pro ends by itself at proExpiresAt
+        await setSubscriptionCode(uid, { subscriptionCode: null, onlyIf: data.subscription_code });
+        console.log(`[Paystack Webhook] subscription.disable -> renewal ended for ${uid}`);
       }
     }
 
@@ -539,13 +622,62 @@ async function handlePaystackWebhook(req, res) {
   }
 }
 
+const RECENT_SIGN_IN_MS = 10 * 60 * 1000;
+
+/** Stops a recurring Paystack subscription, so a deleted account is never charged again. */
+async function cancelSubscription(subscriptionCode) {
+  let subscription;
+  try {
+    subscription = (await paystackRequest('GET', `/subscription/${encodeURIComponent(subscriptionCode)}`)).data || {};
+  } catch (err) {
+    if (err.statusCode === 404) return;
+    throw err;
+  }
+  if (!['active', 'attention'].includes(subscription.status)) return;
+  await paystackRequest('POST', '/subscription/disable', { code: subscriptionCode, token: subscription.email_token });
+}
+
+/**
+ * POST /api/auth/delete-account - Permanently deletes the signed-in account (needs a recent sign-in)
+ */
+async function handleDeleteAccount(req, res) {
+  if (!req.body || req.body.confirm !== true) {
+    return res.status(400).json({ error: 'Please confirm that you want to delete your account.' });
+  }
+  if (Date.now() - req.user.signedInAt > RECENT_SIGN_IN_MS) {
+    return res.status(401).json({ error: 'Please sign in again to delete your account.', code: 'REAUTH_REQUIRED' });
+  }
+  const { uid } = req.user;
+  try {
+    await withAccountLock(uid, async () => {
+      const claims = (await firebaseAuth.getUser(uid)).customClaims || {};
+      if (claims.paystackSubscriptionCode) {
+        try {
+          await cancelSubscription(claims.paystackSubscriptionCode);
+        } catch (err) {
+          console.error('[Auth] Could not cancel subscription before deletion:', err.message);
+          err.publicMessage = 'We could not cancel your subscription, so your account was not deleted. Please try again, or email support@gifsticker.site.';
+          throw err;
+        }
+      }
+      await firebaseAuth.deleteUser(uid);
+      accountCache.delete(uid);
+    });
+    console.log(`[Auth] Account ${uid} deleted at the user's request`);
+    res.json({ success: true });
+  } catch (err) {
+    console.error('[Auth] delete-account error:', err.message);
+    res.status(502).json({ error: err.publicMessage || 'Could not delete your account. Please try again.' });
+  }
+}
+
 module.exports = {
   initFirebaseAdmin,
   getPublicConfig,
   optionalAuth,
   requireAuth,
-  setUserProStatus,
   handleGetMe,
+  handleDeleteAccount,
   handlePaystackInitialize,
   handlePaystackVerify,
   handlePaystackManageLink,
