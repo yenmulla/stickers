@@ -1,7 +1,7 @@
 {
   "name": "GifSticker - GIF & Video to WhatsApp Sticker Maker",
   "short_name": "GifSticker",
-  "description": "Free online converter to turn Twitter/X, GIPHY, Tenor, Reddit, Imgur, and MP4/GIF files into 512x512 animated WhatsApp stickers under 500 KB.",
+  "description": "Turn a GIF, MP4 or photo into a WhatsApp sticker online. Trim a clip from Twitter/X, GIPHY or Tenor, preview the loop and download a WebP or sticker pack.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
